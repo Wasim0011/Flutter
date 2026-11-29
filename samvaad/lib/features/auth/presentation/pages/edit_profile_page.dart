@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/widgets/app_sign_out_button.dart';
+import '../../domain/entities/app_user.dart';
 import '../controllers/edit_profile_controller.dart';
 import '../controllers/onboarding_controller.dart';
 import '../providers/auth_providers.dart';
@@ -35,7 +37,8 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final String? userId = ref.watch(authStateChangesProvider).value?.id;
+    final AppUser? user = ref.watch(authStateChangesProvider).value;
+    final String? userId = user?.id;
 
     if (userId == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
@@ -51,6 +54,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
 
     final EditProfileState state = ref.watch(editProfileControllerProvider);
     final bool isSubmitting = state is EditProfileSubmitting;
+    final String? phoneNumber = user?.phoneNumber;
 
     ref.listen<EditProfileState>(editProfileControllerProvider, (
       previous,
@@ -62,13 +66,13 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
     });
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Edit profile')),
+      appBar: AppBar(title: const Text('Profile & settings')),
       body: SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+            children: <Widget>[
               TextField(
                 controller: _nameController,
                 textCapitalization: TextCapitalization.words,
@@ -117,6 +121,21 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                       )
                     : const Text('Save'),
               ),
+              const SizedBox(height: 32),
+              const Divider(),
+              const SizedBox(height: 20),
+              Text('Account', style: theme.textTheme.titleMedium),
+              if (phoneNumber != null && phoneNumber.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 6),
+                Text(
+                  'Signed in as $phoneNumber',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              const AppSignOutButton(),
             ],
           ),
         ),

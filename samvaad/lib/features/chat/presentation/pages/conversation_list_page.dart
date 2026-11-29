@@ -42,6 +42,11 @@ class ConversationListPage extends ConsumerWidget {
             tooltip: 'New group',
             onPressed: () => context.push(AppRoutes.createGroup),
           ),
+          IconButton(
+            icon: const Icon(Icons.account_circle_outlined),
+            tooltip: 'Profile & settings',
+            onPressed: () => context.push(AppRoutes.editProfile),
+          ),
         ],
       ),
       floatingActionButton: FloatingActionButton(
