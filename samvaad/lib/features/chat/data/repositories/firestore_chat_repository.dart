@@ -59,6 +59,7 @@ class FirestoreChatRepository implements ChatRepository {
     try {
       final String key = _directKeyFor(currentUserId, otherUserId);
       final existing = await _conversations
+          .where('participantIds', arrayContains: currentUserId)
           .where('directKey', isEqualTo: key)
           .limit(1)
           .get();
