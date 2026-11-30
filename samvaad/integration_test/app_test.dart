@@ -85,7 +85,7 @@ void main() {
     // --- Sign in ---
     expect(find.text('Sign in'), findsOneWidget);
     await tester.enterText(find.byType(TextFormField).first, '+919999999999');
-    await tester.tap(find.text('Send code'));
+    await tester.tap(find.text('Send OTP'));
     await tester.pumpAndSettle();
 
     // --- OTP ---
