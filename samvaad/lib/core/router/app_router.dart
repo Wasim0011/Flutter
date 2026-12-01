@@ -19,6 +19,7 @@ import '../../features/community/presentation/pages/community_home_page.dart';
 import '../../features/community/presentation/pages/group_detail_page.dart';
 import '../../features/community/presentation/pages/public_profile_page.dart';
 import '../../features/shell/presentation/pages/splash_page.dart';
+import '../../features/chat/presentation/pages/chat_wallpaper_page.dart';
 import 'app_routes.dart';
 
 part 'app_router.g.dart';
@@ -122,6 +123,17 @@ GoRouter appRouter(Ref ref) {
           return ConversationPage(
             conversationId: extra['conversationId']!,
             title: extra['title']!,
+          );
+        },
+      ),
+      GoRoute(
+        path: AppRoutes.chatWallpaper,
+        name: AppRoutes.chatWallpaperName,
+        builder: (context, state) {
+          final extra = state.extra! as Map<String, String>;
+          return ChatWallpaperPage(
+            conversationId: extra['conversationId']!,
+            conversationTitle: extra['title']!,
           );
         },
       ),

@@ -1,7 +1,9 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
 import '../../../../core/router/app_routes.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/chat_date_formatter.dart';
@@ -9,13 +11,17 @@ import '../../../auth/domain/entities/app_user.dart';
 import '../../../auth/presentation/controllers/onboarding_controller.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../calling/presentation/providers/call_providers.dart';
+import '../../domain/entities/chat_wallpaper.dart';
 import '../../domain/entities/message.dart';
 import '../controllers/message_thread_controller.dart';
 import '../providers/chat_providers.dart';
+import '../providers/wallpaper_providers.dart';
 import '../widgets/chat_display_style.dart';
+import '../widgets/chat_wallpaper_background.dart';
 
 /// The messaging screen for one conversation. Layout adapts to the
-/// current user's communication preference via [ChatDisplayStyle].
+/// current user's communication preference via [ChatDisplayStyle] and
+/// renders the conversation's active [ChatWallpaper].
 class ConversationPage extends ConsumerStatefulWidget {
   const ConversationPage({
     required this.conversationId,
@@ -128,6 +134,10 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       preferenceAsync.value,
     );
 
+    final ChatWallpaper wallpaper =
+        ref.watch(conversationWallpaperProvider(widget.conversationId)).value ??
+        const ChatWallpaper.defaultWallpaper();
+
     final AsyncValue<List<Message>> messagesAsync = ref.watch(
       messageThreadProvider(widget.conversationId),
     );
@@ -184,120 +194,181 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             tooltip: 'Start video call',
             onPressed: () => _startCall(currentUserId),
           ),
-        ],
-      ),
-      body: Column(
-        children: <Widget>[
-          Expanded(
-            child: messagesAsync.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (error, stackTrace) => Center(
-                child: Text(
-                  'Couldn\'t load messages.',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.error,
-                  ),
-                ),
-              ),
-              data: (messages) {
-                if (messages.isEmpty) {
-                  return Center(
-                    child: Text(
-                      'No messages yet. Say hello.',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  );
-                }
-
-                final List<Message> reversedMessages = messages.reversed
-                    .toList();
-                return ListView.builder(
-                  reverse: true,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 12,
-                  ),
-                  itemCount: reversedMessages.length,
-                  itemBuilder: (context, index) {
-                    final Message message = reversedMessages[index];
-                    final bool isMine = message.senderId == currentUserId;
-                    final bool isOldestInList =
-                        index == reversedMessages.length - 1;
-                    final bool showDateSeparator =
-                        isOldestInList ||
-                        !ChatDateFormatter.isSameCalendarDay(
-                          message.sentAt,
-                          reversedMessages[index + 1].sentAt,
-                        );
-
-                    final Widget bubble = _MessageBubble(
-                      message: message,
-                      isMine: isMine,
-                      style: style,
-                      use24HourFormat: use24HourFormat,
-                    );
-
-                    final Widget messageWidget =
-                        (style.announceIncomingMessages && !isMine)
-                        ? Semantics(liveRegion: true, child: bubble)
-                        : bubble;
-
-                    if (!showDateSeparator) {
-                      return messageWidget;
-                    }
-
-                    return Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: <Widget>[
-                        _DateSeparatorPill(
-                          label: ChatDateFormatter.formatDateSeparator(
-                            message.sentAt,
-                            now: now,
-                          ),
-                        ),
-                        messageWidget,
-                      ],
-                    );
+          PopupMenuButton<String>(
+            tooltip: 'Chat options',
+            onSelected: (value) {
+              if (value == 'wallpaper') {
+                context.push(
+                  AppRoutes.chatWallpaper,
+                  extra: <String, String>{
+                    'conversationId': widget.conversationId,
+                    'title': widget.title,
                   },
                 );
-              },
-            ),
-          ),
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: TextField(
-                      controller: _textController,
-                      minLines: 1,
-                      maxLines: 4,
-                      textCapitalization: TextCapitalization.sentences,
-                      decoration: const InputDecoration(hintText: 'Message'),
-                      onSubmitted: (_) => _send(currentUserId),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Semantics(
-                    button: true,
-                    label: 'Send message',
-                    enabled: sendState is! SendMessageSending,
-                    child: IconButton.filled(
-                      onPressed: sendState is SendMessageSending
-                          ? null
-                          : () => _send(currentUserId),
-                      icon: const Icon(Icons.send),
-                    ),
-                  ),
-                ],
+              }
+            },
+            itemBuilder: (context) => const <PopupMenuEntry<String>>[
+              PopupMenuItem<String>(
+                value: 'wallpaper',
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.wallpaper_outlined, size: 20),
+                    SizedBox(width: 12),
+                    Text('Wallpaper'),
+                  ],
+                ),
               ),
-            ),
+            ],
           ),
         ],
+      ),
+      body: ChatWallpaperBackground(
+        wallpaper: wallpaper,
+        child: Column(
+          children: <Widget>[
+            Expanded(
+              child: messagesAsync.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (error, stackTrace) => Center(
+                  child: Text(
+                    'Couldn\'t load messages.',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                ),
+                data: (messages) {
+                  if (messages.isEmpty) {
+                    return Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 18,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surface.withValues(
+                            alpha: 0.88,
+                          ),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Text(
+                          'No messages yet. Say hello.',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+
+                  final List<Message> reversedMessages = messages.reversed
+                      .toList();
+                  return ListView.builder(
+                    reverse: true,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    itemCount: reversedMessages.length,
+                    itemBuilder: (context, index) {
+                      final Message message = reversedMessages[index];
+                      final bool isMine = message.senderId == currentUserId;
+                      final bool isOldestInList =
+                          index == reversedMessages.length - 1;
+                      final bool showDateSeparator =
+                          isOldestInList ||
+                          !ChatDateFormatter.isSameCalendarDay(
+                            message.sentAt,
+                            reversedMessages[index + 1].sentAt,
+                          );
+
+                      final Widget bubble = _MessageBubble(
+                        message: message,
+                        isMine: isMine,
+                        style: style,
+                        use24HourFormat: use24HourFormat,
+                      );
+
+                      final Widget messageWidget =
+                          (style.announceIncomingMessages && !isMine)
+                          ? Semantics(liveRegion: true, child: bubble)
+                          : bubble;
+
+                      if (!showDateSeparator) {
+                        return messageWidget;
+                      }
+
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          _DateSeparatorPill(
+                            label: ChatDateFormatter.formatDateSeparator(
+                              message.sentAt,
+                              now: now,
+                            ),
+                          ),
+                          messageWidget,
+                        ],
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        controller: _textController,
+                        minLines: 1,
+                        maxLines: 4,
+                        textCapitalization: TextCapitalization.sentences,
+                        decoration: InputDecoration(
+                          hintText: 'Message',
+                          filled: true,
+                          fillColor: theme.colorScheme.surface.withValues(
+                            alpha: 0.94,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(24),
+                            borderSide: BorderSide(
+                              color: theme.colorScheme.outlineVariant
+                                  .withValues(alpha: 0.35),
+                            ),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(24),
+                            borderSide: BorderSide(
+                              color: theme.colorScheme.outlineVariant
+                                  .withValues(alpha: 0.35),
+                            ),
+                          ),
+                        ),
+                        onSubmitted: (_) => _send(currentUserId),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Semantics(
+                      button: true,
+                      label: 'Send message',
+                      enabled: sendState is! SendMessageSending,
+                      child: IconButton.filled(
+                        onPressed: sendState is SendMessageSending
+                            ? null
+                            : () => _send(currentUserId),
+                        icon: const Icon(Icons.send),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -311,17 +382,12 @@ class _DateSeparatorPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool isDark = theme.brightness == Brightness.dark;
     return Center(
       child: Container(
         margin: const EdgeInsets.symmetric(vertical: 12),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         decoration: BoxDecoration(
-          color: isDark
-              ? theme.colorScheme.surfaceContainerHigh.withValues(alpha: 0.92)
-              : theme.colorScheme.surfaceContainerHighest.withValues(
-                  alpha: 0.88,
-                ),
+          color: theme.colorScheme.surface.withValues(alpha: 0.92),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: theme.colorScheme.outlineVariant.withValues(alpha: 0.35),
@@ -381,6 +447,16 @@ class _MessageBubble extends StatelessWidget {
             bottomLeft: Radius.circular(isMine ? 16 : 4),
             bottomRight: Radius.circular(isMine ? 4 : 16),
           ),
+          border: Border.all(
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.22),
+          ),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.06),
+              blurRadius: 3,
+              offset: const Offset(0, 1),
+            ),
+          ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,

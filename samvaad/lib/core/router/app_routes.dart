@@ -37,4 +37,7 @@ abstract final class AppRoutes {
   static const String groupDetailName = 'groupDetail';
   static const String editProfile = '/community/edit-profile';
   static const String editProfileName = 'editProfile';
+
+  static const String chatWallpaper = '/home/conversation/wallpaper';
+  static const String chatWallpaperName = 'chatWallpaper';
 }
