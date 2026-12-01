@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/router/app_routes.dart';
+import '../../../auth/domain/entities/country_dial_code.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../auth/presentation/widgets/country_picker_sheet.dart';
 import '../controllers/create_group_controller.dart';
 
 class CreateGroupPage extends ConsumerStatefulWidget {
@@ -16,13 +18,43 @@ class CreateGroupPage extends ConsumerStatefulWidget {
 class _CreateGroupPageState extends ConsumerState<CreateGroupPage> {
   final _titleController = TextEditingController();
   final _phoneController = TextEditingController();
-  final List<String> _participantPhoneNumbers = [];
+  final List<String> _participantPhoneNumbers = <String>[];
+  CountryDialCode _selectedCountry = CountryDialCode.india;
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _phoneController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickCountry() async {
+    final CountryDialCode? chosen = await showCountryPickerSheet(
+      context: context,
+      selectedCountry: _selectedCountry,
+    );
+    if (chosen != null && chosen != _selectedCountry && mounted) {
+      setState(() => _selectedCountry = chosen);
+    }
+  }
 
   void _addParticipant() {
-    final String input = _phoneController.text.trim();
-    if (input.isEmpty || _participantPhoneNumbers.contains(input)) return;
+    final String? validationError = _selectedCountry.validate(
+      _phoneController.text,
+    );
+    if (validationError != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(validationError)));
+      return;
+    }
+    final String e164 = _selectedCountry.toE164(_phoneController.text);
+    if (_participantPhoneNumbers.contains(e164)) {
+      _phoneController.clear();
+      return;
+    }
     setState(() {
-      _participantPhoneNumbers.add(input);
+      _participantPhoneNumbers.add(e164);
       _phoneController.clear();
     });
   }
@@ -56,27 +88,33 @@ class _CreateGroupPageState extends ConsumerState<CreateGroupPage> {
           padding: const EdgeInsets.all(24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+            children: <Widget>[
               TextField(
                 controller: _titleController,
                 decoration: const InputDecoration(labelText: 'Group name'),
               ),
               const SizedBox(height: 16),
               Row(
-                children: [
+                children: <Widget>[
                   Expanded(
                     child: TextField(
                       controller: _phoneController,
                       keyboardType: TextInputType.phone,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Add by phone number',
-                        hintText: '+919876543210',
+                        hintText: _selectedCountry.exampleNumber,
+                        prefixIcon: CountryCodeButton(
+                          selectedCountry: _selectedCountry,
+                          enabled: !isSubmitting,
+                          onTap: _pickCountry,
+                        ),
                       ),
                       onSubmitted: (_) => _addParticipant(),
                     ),
                   ),
                   IconButton(
                     icon: const Icon(Icons.add_circle_outline),
+                    tooltip: 'Add participant',
                     onPressed: _addParticipant,
                   ),
                 ],

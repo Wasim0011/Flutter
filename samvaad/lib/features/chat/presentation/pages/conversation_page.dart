@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-
 import '../../../../core/router/app_routes.dart';
+import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/chat_date_formatter.dart';
 import '../../../auth/domain/entities/app_user.dart';
 import '../../../auth/presentation/controllers/onboarding_controller.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
@@ -13,8 +15,7 @@ import '../providers/chat_providers.dart';
 import '../widgets/chat_display_style.dart';
 
 /// The messaging screen for one conversation. Layout adapts to the
-/// current user's communication preference via [ChatDisplayStyle] —
-/// see that class for what each preference concretely changes.
+/// current user's communication preference via [ChatDisplayStyle].
 class ConversationPage extends ConsumerStatefulWidget {
   const ConversationPage({
     required this.conversationId,
@@ -31,9 +32,26 @@ class ConversationPage extends ConsumerStatefulWidget {
 
 class _ConversationPageState extends ConsumerState<ConversationPage> {
   final _textController = TextEditingController();
+  Timer? _midnightTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleMidnightRefresh();
+  }
+
+  void _scheduleMidnightRefresh() {
+    _midnightTimer?.cancel();
+    _midnightTimer = Timer(ChatDateFormatter.durationUntilNextMidnight(), () {
+      if (!mounted) return;
+      setState(() {});
+      _scheduleMidnightRefresh();
+    });
+  }
 
   @override
   void dispose() {
+    _midnightTimer?.cancel();
     _textController.dispose();
     super.dispose();
   }
@@ -86,9 +104,17 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     );
   }
 
+  String _titleInitial(String title) {
+    final String trimmed = title.trim();
+    if (trimmed.isEmpty) return '?';
+    return trimmed.characters.first.toUpperCase();
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
+    final bool isDark = theme.brightness == Brightness.dark;
+    final bool use24HourFormat = MediaQuery.alwaysUse24HourFormatOf(context);
     final String? currentUserId = ref.watch(authStateChangesProvider).value?.id;
 
     if (currentUserId == null) {
@@ -118,19 +144,50 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       }
     });
 
+    final DateTime now = DateTime.now();
+
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.title),
-        actions: [
+        centerTitle: false,
+        titleSpacing: 0,
+        title: Row(
+          children: <Widget>[
+            CircleAvatar(
+              radius: 18,
+              backgroundColor: isDark
+                  ? const Color(0xFF4FD1C5).withValues(alpha: 0.20)
+                  : AppColors.primaryContainer,
+              child: Text(
+                _titleInitial(widget.title),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: isDark ? const Color(0xFF4FD1C5) : AppColors.primary,
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                widget.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: <Widget>[
           IconButton(
-            icon: const Icon(Icons.video_call_outlined),
-            tooltip: 'Start call',
+            icon: const Icon(Icons.videocam_outlined),
+            tooltip: 'Start video call',
             onPressed: () => _startCall(currentUserId),
           ),
         ],
       ),
       body: Column(
-        children: [
+        children: <Widget>[
           Expanded(
             child: messagesAsync.when(
               loading: () => const Center(child: CircularProgressIndicator()),
@@ -153,28 +210,57 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                     ),
                   );
                 }
-                // reverse: true anchors the list at the bottom and
-                // keeps it there as new messages arrive — the standard
-                // chat-list pattern, and simpler/more robust than
-                // manually driving a ScrollController on every update.
+
                 final List<Message> reversedMessages = messages.reversed
                     .toList();
                 return ListView.builder(
                   reverse: true,
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
                   itemCount: reversedMessages.length,
                   itemBuilder: (context, index) {
                     final Message message = reversedMessages[index];
                     final bool isMine = message.senderId == currentUserId;
+                    final bool isOldestInList =
+                        index == reversedMessages.length - 1;
+                    final bool showDateSeparator =
+                        isOldestInList ||
+                        !ChatDateFormatter.isSameCalendarDay(
+                          message.sentAt,
+                          reversedMessages[index + 1].sentAt,
+                        );
+
                     final Widget bubble = _MessageBubble(
                       message: message,
                       isMine: isMine,
                       style: style,
+                      use24HourFormat: use24HourFormat,
                     );
-                    if (style.announceIncomingMessages && !isMine) {
-                      return Semantics(liveRegion: true, child: bubble);
+
+                    final Widget messageWidget =
+                        (style.announceIncomingMessages && !isMine)
+                        ? Semantics(liveRegion: true, child: bubble)
+                        : bubble;
+
+                    if (!showDateSeparator) {
+                      return messageWidget;
                     }
-                    return bubble;
+
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        _DateSeparatorPill(
+                          label: ChatDateFormatter.formatDateSeparator(
+                            message.sentAt,
+                            now: now,
+                          ),
+                        ),
+                        messageWidget,
+                      ],
+                    );
                   },
                 );
               },
@@ -184,7 +270,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Row(
-                children: [
+                children: <Widget>[
                   Expanded(
                     child: TextField(
                       controller: _textController,
@@ -217,16 +303,54 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   }
 }
 
+class _DateSeparatorPill extends StatelessWidget {
+  const _DateSeparatorPill({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final bool isDark = theme.brightness == Brightness.dark;
+    return Center(
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        decoration: BoxDecoration(
+          color: isDark
+              ? theme.colorScheme.surfaceContainerHigh.withValues(alpha: 0.92)
+              : theme.colorScheme.surfaceContainerHighest.withValues(
+                  alpha: 0.88,
+                ),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.35),
+          ),
+        ),
+        child: Text(
+          label,
+          style: theme.textTheme.labelMedium?.copyWith(
+            fontWeight: FontWeight.w600,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _MessageBubble extends StatelessWidget {
   const _MessageBubble({
     required this.message,
     required this.isMine,
     required this.style,
+    required this.use24HourFormat,
   });
 
   final Message message;
   final bool isMine;
   final ChatDisplayStyle style;
+  final bool use24HourFormat;
 
   @override
   Widget build(BuildContext context) {
@@ -234,6 +358,12 @@ class _MessageBubble extends StatelessWidget {
     final Color bubbleColor = isMine
         ? theme.colorScheme.primaryContainer
         : theme.colorScheme.surfaceContainerHigh;
+    final Color textColor = isMine
+        ? theme.colorScheme.onPrimaryContainer
+        : theme.colorScheme.onSurface;
+    final Color timestampColor = isMine
+        ? theme.colorScheme.onPrimaryContainer.withValues(alpha: 0.72)
+        : theme.colorScheme.onSurfaceVariant;
 
     return Align(
       alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
@@ -241,31 +371,40 @@ class _MessageBubble extends StatelessWidget {
         margin: const EdgeInsets.symmetric(vertical: 4),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.75,
+          maxWidth: MediaQuery.of(context).size.width * 0.78,
         ),
         decoration: BoxDecoration(
           color: bubbleColor,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.only(
+            topLeft: const Radius.circular(16),
+            topRight: const Radius.circular(16),
+            bottomLeft: Radius.circular(isMine ? 16 : 4),
+            bottomRight: Radius.circular(isMine ? 4 : 16),
+          ),
         ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.end,
           mainAxisSize: MainAxisSize.min,
-          children: [
+          children: <Widget>[
             Text(
               message.text,
               style: theme.textTheme.bodyLarge?.copyWith(
+                color: textColor,
                 fontSize:
                     (theme.textTheme.bodyLarge?.fontSize ?? 17) *
                     style.fontScale,
               ),
             ),
-            if (style.showTimestamps) ...[
+            if (style.showTimestamps) ...<Widget>[
               const SizedBox(height: 4),
               Text(
-                _formatTime(message.sentAt),
-                style: theme.textTheme.bodyMedium?.copyWith(
+                ChatDateFormatter.formatMessageTime(
+                  message.sentAt,
+                  use24HourFormat: use24HourFormat,
+                ),
+                style: theme.textTheme.labelSmall?.copyWith(
                   fontSize: 11,
-                  color: theme.colorScheme.onSurfaceVariant,
+                  color: timestampColor,
                 ),
               ),
             ],
@@ -273,11 +412,5 @@ class _MessageBubble extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  String _formatTime(DateTime time) {
-    final String hour = time.hour.toString().padLeft(2, '0');
-    final String minute = time.minute.toString().padLeft(2, '0');
-    return '$hour:$minute';
   }
 }
