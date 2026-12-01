@@ -5,10 +5,12 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/router/app_routes.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../domain/entities/country_dial_code.dart';
 import '../controllers/phone_entry_controller.dart';
+import '../widgets/country_picker_sheet.dart';
 
-/// Entry point of Samvaad's sign-in flow: collect a phone number and
-/// request an OTP.
+/// Entry point of Samvaad's sign-in flow: collect an international phone
+/// number with a searchable country selector and request an OTP.
 class PhoneEntryPage extends ConsumerStatefulWidget {
   const PhoneEntryPage({super.key});
 
@@ -19,6 +21,7 @@ class PhoneEntryPage extends ConsumerStatefulWidget {
 class _PhoneEntryPageState extends ConsumerState<PhoneEntryPage> {
   final _formKey = GlobalKey<FormState>();
   final _phoneController = TextEditingController();
+  CountryDialCode _selectedCountry = CountryDialCode.india;
 
   @override
   void dispose() {
@@ -26,32 +29,24 @@ class _PhoneEntryPageState extends ConsumerState<PhoneEntryPage> {
     super.dispose();
   }
 
-  /// Normalizes either a 10-digit Indian mobile number (e.g. `9876543210`)
-  /// or an explicit E.164 string (e.g. `+919876543210`) into E.164 format.
-  String _normalizePhone(String raw) {
-    final String cleaned = raw.replaceAll(RegExp(r'[\s\-()]'), '').trim();
-    if (cleaned.startsWith('+')) return cleaned;
-    if (RegExp(r'^\d{10}$').hasMatch(cleaned)) return '+91$cleaned';
-    return cleaned;
+  Future<void> _pickCountry() async {
+    final CountryDialCode? chosen = await showCountryPickerSheet(
+      context: context,
+      selectedCountry: _selectedCountry,
+    );
+    if (chosen != null && chosen != _selectedCountry && mounted) {
+      setState(() {
+        _selectedCountry = chosen;
+      });
+    }
   }
 
-  String? _validatePhone(String? value) {
-    final String raw = (value ?? '').trim();
-    if (raw.isEmpty) {
-      return 'Enter your phone number';
-    }
-    final String normalized = _normalizePhone(raw);
-    final RegExp e164 = RegExp(r'^\+[1-9]\d{7,14}$');
-    if (!e164.hasMatch(normalized)) {
-      return 'Enter a valid 10-digit number or country code (e.g. +919876543210)';
-    }
-    return null;
-  }
+  String? _validatePhone(String? value) => _selectedCountry.validate(value);
 
   void _submit() {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    final String normalized = _normalizePhone(_phoneController.text);
-    ref.read(phoneEntryControllerProvider.notifier).submit(normalized);
+    final String e164 = _selectedCountry.toE164(_phoneController.text);
+    ref.read(phoneEntryControllerProvider.notifier).submit(e164);
   }
 
   @override
@@ -71,6 +66,9 @@ class _PhoneEntryPageState extends ConsumerState<PhoneEntryPage> {
 
     final ThemeData theme = Theme.of(context);
     final bool isDark = theme.brightness == Brightness.dark;
+    final Color brandAccent = isDark
+        ? const Color(0xFF4FD1C5)
+        : AppColors.primary;
     final PhoneEntryState state = ref.watch(phoneEntryControllerProvider);
     final bool isSubmitting = state is PhoneEntrySubmitting;
     final String? errorMessage = state is PhoneEntryFailed
@@ -117,7 +115,7 @@ class _PhoneEntryPageState extends ConsumerState<PhoneEntryPage> {
                 const SizedBox(height: 28),
                 Semantics(
                   label:
-                  'Phone number, India plus nine one prefix shown, enter ten digit mobile number',
+                      'Phone number for ${_selectedCountry.name} (${_selectedCountry.dialCode})',
                   child: TextFormField(
                     controller: _phoneController,
                     keyboardType: TextInputType.phone,
@@ -126,16 +124,17 @@ class _PhoneEntryPageState extends ConsumerState<PhoneEntryPage> {
                       AutofillHints.telephoneNumber,
                     ],
                     inputFormatters: <TextInputFormatter>[
-                      FilteringTextInputFormatter.allow(RegExp(r'[\d+\s\-]')),
-                      LengthLimitingTextInputFormatter(16),
+                      FilteringTextInputFormatter.allow(RegExp(r'[\d+\s\-()]')),
+                      LengthLimitingTextInputFormatter(18),
                     ],
                     enabled: !isSubmitting,
+                    cursorColor: brandAccent,
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                       letterSpacing: 0.5,
                     ),
                     decoration: InputDecoration(
-                      hintText: 'Enter phone number',
+                      hintText: _selectedCountry.exampleNumber,
                       filled: true,
                       fillColor: isDark
                           ? Colors.white.withValues(alpha: 0.05)
@@ -144,27 +143,10 @@ class _PhoneEntryPageState extends ConsumerState<PhoneEntryPage> {
                         horizontal: 16,
                         vertical: 18,
                       ),
-                      prefixIcon: Padding(
-                        padding: const EdgeInsets.only(left: 14, right: 10),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            const Text('🇮🇳', style: TextStyle(fontSize: 20)),
-                            const SizedBox(width: 8),
-                            Text(
-                              '+91',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Container(
-                              height: 22,
-                              width: 1.2,
-                              color: theme.colorScheme.outlineVariant,
-                            ),
-                          ],
-                        ),
+                      prefixIcon: CountryCodeButton(
+                        selectedCountry: _selectedCountry,
+                        enabled: !isSubmitting,
+                        onTap: _pickCountry,
                       ),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(16),
@@ -180,10 +162,7 @@ class _PhoneEntryPageState extends ConsumerState<PhoneEntryPage> {
                       ),
                       focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(16),
-                        borderSide: const BorderSide(
-                          color: AppColors.primary,
-                          width: 2,
-                        ),
+                        borderSide: BorderSide(color: brandAccent, width: 2),
                       ),
                     ),
                     validator: _validatePhone,
@@ -229,13 +208,13 @@ class _PhoneEntryPageState extends ConsumerState<PhoneEntryPage> {
                     onPressed: isSubmitting ? null : _submit,
                     child: isSubmitting
                         ? const SizedBox(
-                      height: 22,
-                      width: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.5,
-                        color: Colors.white,
-                      ),
-                    )
+                            height: 22,
+                            width: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: Colors.white,
+                            ),
+                          )
                         : const Text('Send OTP'),
                   ),
                 ),
@@ -248,8 +227,6 @@ class _PhoneEntryPageState extends ConsumerState<PhoneEntryPage> {
   }
 }
 
-/// Clean vector illustration depicting accessible mobile sign-in in
-/// Samvaad's teal and coral palette.
 class _PhoneAuthIllustrationPainter extends CustomPainter {
   const _PhoneAuthIllustrationPainter({required this.isDark});
 
@@ -257,8 +234,11 @@ class _PhoneAuthIllustrationPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final Color strokeColor = isDark
+        ? const Color(0xFF4FD1C5)
+        : AppColors.primary;
     final Paint backdropPaint = Paint()
-      ..color = AppColors.primary.withValues(alpha: isDark ? 0.16 : 0.10);
+      ..color = strokeColor.withValues(alpha: isDark ? 0.14 : 0.10);
     canvas.drawOval(
       Rect.fromCenter(
         center: Offset(size.width * 0.5, size.height * 0.56),
@@ -268,7 +248,6 @@ class _PhoneAuthIllustrationPainter extends CustomPainter {
       backdropPaint,
     );
 
-    // Phone card body
     final RRect phoneRect = RRect.fromRectAndRadius(
       Rect.fromCenter(
         center: Offset(size.width * 0.48, size.height * 0.50),
@@ -284,26 +263,23 @@ class _PhoneAuthIllustrationPainter extends CustomPainter {
     canvas.drawRRect(
       phoneRect,
       Paint()
-        ..color = AppColors.primary
+        ..color = strokeColor
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3,
     );
 
-    // Avatar badge inside card
     canvas.drawCircle(
       Offset(size.width * 0.48, size.height * 0.32),
       18,
-      Paint()..color = AppColors.primary.withValues(alpha: 0.18),
+      Paint()..color = strokeColor.withValues(alpha: 0.18),
     );
     canvas.drawCircle(
       Offset(size.width * 0.48, size.height * 0.30),
       6.5,
-      Paint()..color = AppColors.primary,
+      Paint()..color = strokeColor,
     );
 
-    // Input bars inside card
-    final Paint barPaint = Paint()
-      ..color = AppColors.primary.withValues(alpha: 0.25);
+    final Paint barPaint = Paint()..color = strokeColor.withValues(alpha: 0.25);
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromCenter(
@@ -327,7 +303,6 @@ class _PhoneAuthIllustrationPainter extends CustomPainter {
       barPaint,
     );
 
-    // Floating coral verification chat bubble
     final RRect bubble = RRect.fromRectAndRadius(
       Rect.fromLTWH(size.width * 0.60, size.height * 0.16, 52, 34),
       const Radius.circular(12),

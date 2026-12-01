@@ -9,7 +9,8 @@ import '../controllers/otp_verification_controller.dart';
 import '../controllers/phone_entry_controller.dart';
 
 /// Second step of Samvaad's sign-in flow: enter the 6-digit OTP sent to
-/// [phoneNumber] using individual rounded digit boxes.
+/// [phoneNumber] with high-contrast digit boxes and an animated blinking
+/// cursor visible in both light and dark modes.
 class OtpVerificationPage extends ConsumerStatefulWidget {
   const OtpVerificationPage({
     required this.verificationId,
@@ -30,6 +31,7 @@ class _OtpVerificationPageState extends ConsumerState<OtpVerificationPage> {
   final _otpController = TextEditingController();
   final _otpFocusNode = FocusNode();
   late String _verificationId;
+  bool _hasValidationError = false;
 
   @override
   void initState() {
@@ -40,7 +42,12 @@ class _OtpVerificationPageState extends ConsumerState<OtpVerificationPage> {
   }
 
   void _onOtpChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {
+      if (_hasValidationError && _otpController.text.length == 6) {
+        _hasValidationError = false;
+      }
+    });
   }
 
   @override
@@ -62,13 +69,18 @@ class _OtpVerificationPageState extends ConsumerState<OtpVerificationPage> {
   }
 
   void _submit() {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    final bool valid = _formKey.currentState?.validate() ?? false;
+    setState(() => _hasValidationError = !valid);
+    if (!valid) {
+      _otpFocusNode.requestFocus();
+      return;
+    }
     ref
         .read(otpVerificationControllerProvider.notifier)
         .submit(
-      verificationId: _verificationId,
-      otp: _otpController.text.trim(),
-    );
+          verificationId: _verificationId,
+          otp: _otpController.text.trim(),
+        );
   }
 
   Future<void> _resend() async {
@@ -92,6 +104,9 @@ class _OtpVerificationPageState extends ConsumerState<OtpVerificationPage> {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final bool isDark = theme.brightness == Brightness.dark;
+    final Color activeAccent = isDark
+        ? const Color(0xFF4FD1C5)
+        : AppColors.primary;
     final OtpVerificationState state = ref.watch(
       otpVerificationControllerProvider,
     );
@@ -101,18 +116,22 @@ class _OtpVerificationPageState extends ConsumerState<OtpVerificationPage> {
         ? state.message
         : null;
     final String code = _otpController.text;
+    final bool hasAnyError = _hasValidationError || errorMessage != null;
 
     ref.listen<OtpVerificationState>(otpVerificationControllerProvider, (
-        previous,
-        next,
-        ) {
+      previous,
+      next,
+    ) {
       if (next is OtpVerificationSucceeded) {
         context.go(AppRoutes.splash);
       }
     });
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Verify your number'), centerTitle: true),
+      appBar: AppBar(
+        title: const Text('Verify your number'),
+        centerTitle: true,
+      ),
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
@@ -149,76 +168,118 @@ class _OtpVerificationPageState extends ConsumerState<OtpVerificationPage> {
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 28),
-                // Six individual rounded OTP boxes backed by a single focusable
-                // TextFormField for seamless SMS autofill, backspace, and testing.
-                GestureDetector(
-                  onTap: () => _otpFocusNode.requestFocus(),
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: <Widget>[
-                      Opacity(
-                        opacity: 0,
-                        child: TextFormField(
-                          controller: _otpController,
-                          focusNode: _otpFocusNode,
-                          autofocus: true,
-                          enabled: !isSubmitting,
-                          keyboardType: TextInputType.number,
-                          textInputAction: TextInputAction.done,
-                          autofillHints: const <String>[
-                            AutofillHints.oneTimeCode,
-                          ],
-                          inputFormatters: <TextInputFormatter>[
-                            FilteringTextInputFormatter.digitsOnly,
-                            LengthLimitingTextInputFormatter(6),
-                          ],
-                          validator: _validateOtp,
-                          onFieldSubmitted: (_) => _submit(),
+                Semantics(
+                  label:
+                      '6-digit verification code, ${code.length} of 6 digits entered',
+                  child: GestureDetector(
+                    onTap: () => _otpFocusNode.requestFocus(),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: <Widget>[
+                        // Hidden input handles keyboard focus, SMS autofill,
+                        // paste, and backspace while visual boxes render digits
+                        // and the high-contrast blinking cursor.
+                        SizedBox(
+                          height: 58,
+                          child: Opacity(
+                            opacity: 0.01,
+                            child: TextFormField(
+                              controller: _otpController,
+                              focusNode: _otpFocusNode,
+                              autofocus: true,
+                              enabled: !isSubmitting,
+                              showCursor: false,
+                              enableInteractiveSelection: false,
+                              keyboardType: TextInputType.number,
+                              textInputAction: TextInputAction.done,
+                              autofillHints: const <String>[
+                                AutofillHints.oneTimeCode,
+                              ],
+                              inputFormatters: <TextInputFormatter>[
+                                FilteringTextInputFormatter.digitsOnly,
+                                LengthLimitingTextInputFormatter(6),
+                              ],
+                              decoration: const InputDecoration(
+                                border: InputBorder.none,
+                                errorStyle: TextStyle(fontSize: 0, height: 0),
+                              ),
+                              validator: _validateOtp,
+                              onFieldSubmitted: (_) => _submit(),
+                            ),
+                          ),
                         ),
-                      ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: List<Widget>.generate(6, (int index) {
-                          final bool hasDigit = index < code.length;
-                          final bool isActive =
-                              _otpFocusNode.hasFocus &&
+                        IgnorePointer(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: List<Widget>.generate(6, (int index) {
+                              final bool hasDigit = index < code.length;
+                              final bool isFocusedSlot =
+                                  _otpFocusNode.hasFocus &&
+                                  !isSubmitting &&
                                   (index == code.length ||
                                       (code.length == 6 && index == 5));
-                          return AnimatedContainer(
-                            duration: const Duration(milliseconds: 160),
-                            width: 46,
-                            height: 56,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: hasDigit
-                                  ? AppColors.primary.withValues(
-                                alpha: isDark ? 0.22 : 0.08,
-                              )
+                              final bool showBlinkingCursor =
+                                  _otpFocusNode.hasFocus &&
+                                  !isSubmitting &&
+                                  index == code.length &&
+                                  code.length < 6;
+
+                              final Color borderColor = hasAnyError
+                                  ? theme.colorScheme.error
+                                  : (isFocusedSlot || hasDigit)
+                                  ? activeAccent
                                   : (isDark
-                                  ? Colors.white.withValues(alpha: 0.04)
-                                  : Colors.white),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: isActive || hasDigit
-                                    ? AppColors.primary
-                                    : theme.colorScheme.outlineVariant,
-                                width: isActive ? 2.2 : 1.5,
-                              ),
-                            ),
-                            child: Text(
-                              hasDigit ? code[index] : '',
-                              style: theme.textTheme.headlineSmall?.copyWith(
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          );
-                        }),
-                      ),
-                    ],
+                                        ? Colors.white.withValues(alpha: 0.24)
+                                        : theme.colorScheme.outlineVariant);
+
+                              final Color fillColor = isFocusedSlot
+                                  ? activeAccent.withValues(
+                                      alpha: isDark ? 0.16 : 0.08,
+                                    )
+                                  : hasDigit
+                                  ? activeAccent.withValues(
+                                      alpha: isDark ? 0.12 : 0.06,
+                                    )
+                                  : (isDark
+                                        ? Colors.white.withValues(alpha: 0.06)
+                                        : Colors.white);
+
+                              return AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
+                                width: 46,
+                                height: 56,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: fillColor,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: borderColor,
+                                    width: isFocusedSlot ? 2.4 : 1.5,
+                                  ),
+                                ),
+                                child: hasDigit
+                                    ? Text(
+                                        code[index],
+                                        style: theme.textTheme.headlineSmall
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w800,
+                                              color:
+                                                  theme.colorScheme.onSurface,
+                                            ),
+                                      )
+                                    : showBlinkingCursor
+                                    ? OtpCursorIndicator(color: activeAccent)
+                                    : const SizedBox.shrink(),
+                              );
+                            }),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: 24),
-                if (errorMessage != null)
+                if (errorMessage != null || _hasValidationError)
                   Semantics(
                     liveRegion: true,
                     child: Container(
@@ -231,7 +292,8 @@ class _OtpVerificationPageState extends ConsumerState<OtpVerificationPage> {
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Text(
-                        errorMessage,
+                        errorMessage ??
+                            'Enter all 6 digits sent to your phone.',
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: theme.colorScheme.error,
                         ),
@@ -256,13 +318,13 @@ class _OtpVerificationPageState extends ConsumerState<OtpVerificationPage> {
                     onPressed: isSubmitting ? null : _submit,
                     child: isSubmitting
                         ? const SizedBox(
-                      height: 22,
-                      width: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.5,
-                        color: Colors.white,
-                      ),
-                    )
+                            height: 22,
+                            width: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: Colors.white,
+                            ),
+                          )
                         : const Text('Continue'),
                   ),
                 ),
@@ -287,7 +349,7 @@ class _OtpVerificationPageState extends ConsumerState<OtpVerificationPage> {
                           : 'Resend OTP in ${secondsRemaining}s',
                       style: theme.textTheme.titleSmall?.copyWith(
                         color: secondsRemaining == 0
-                            ? AppColors.primary
+                            ? activeAccent
                             : theme.colorScheme.onSurfaceVariant,
                         fontWeight: FontWeight.w700,
                       ),
@@ -303,8 +365,53 @@ class _OtpVerificationPageState extends ConsumerState<OtpVerificationPage> {
   }
 }
 
-/// Clean vector illustration depicting OTP verification lock & key in
-/// Samvaad's teal and coral palette.
+/// Smoothly blinking vertical cursor bar rendered inside the active OTP box
+/// so users always see where the next digit will appear in both light and
+/// dark themes.
+class OtpCursorIndicator extends StatefulWidget {
+  const OtpCursorIndicator({required this.color, super.key});
+
+  final Color color;
+
+  @override
+  State<OtpCursorIndicator> createState() => _OtpCursorIndicatorState();
+}
+
+class _OtpCursorIndicatorState extends State<OtpCursorIndicator>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 520),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: Tween<double>(begin: 0.15, end: 1.0).animate(_controller),
+      child: Container(
+        width: 2.4,
+        height: 24,
+        decoration: BoxDecoration(
+          color: widget.color,
+          borderRadius: BorderRadius.circular(2),
+        ),
+      ),
+    );
+  }
+}
+
 class _OtpIllustrationPainter extends CustomPainter {
   const _OtpIllustrationPainter({required this.isDark});
 
@@ -312,17 +419,18 @@ class _OtpIllustrationPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final Color strokeColor = isDark
+        ? const Color(0xFF4FD1C5)
+        : AppColors.primary;
     canvas.drawOval(
       Rect.fromCenter(
         center: Offset(size.width * 0.5, size.height * 0.56),
         width: size.width * 0.86,
         height: size.height * 0.72,
       ),
-      Paint()
-        ..color = AppColors.primary.withValues(alpha: isDark ? 0.16 : 0.10),
+      Paint()..color = strokeColor.withValues(alpha: isDark ? 0.14 : 0.10),
     );
 
-    // Device outline
     final RRect device = RRect.fromRectAndRadius(
       Rect.fromCenter(
         center: Offset(size.width * 0.55, size.height * 0.50),
@@ -338,12 +446,11 @@ class _OtpIllustrationPainter extends CustomPainter {
     canvas.drawRRect(
       device,
       Paint()
-        ..color = AppColors.primary
+        ..color = strokeColor
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3,
     );
 
-    // Padlock body
     final RRect lockBody = RRect.fromRectAndRadius(
       Rect.fromCenter(
         center: Offset(size.width * 0.55, size.height * 0.56),
@@ -352,9 +459,8 @@ class _OtpIllustrationPainter extends CustomPainter {
       ),
       const Radius.circular(7),
     );
-    canvas.drawRRect(lockBody, Paint()..color = AppColors.primary);
+    canvas.drawRRect(lockBody, Paint()..color = strokeColor);
 
-    // Padlock shackle
     canvas.drawArc(
       Rect.fromCenter(
         center: Offset(size.width * 0.55, size.height * 0.44),
@@ -365,19 +471,17 @@ class _OtpIllustrationPainter extends CustomPainter {
       3.14159,
       false,
       Paint()
-        ..color = AppColors.primary
+        ..color = strokeColor
         ..style = PaintingStyle.stroke
         ..strokeWidth = 3.2,
     );
 
-    // Keyhole
     canvas.drawCircle(
       Offset(size.width * 0.55, size.height * 0.55),
       3.2,
-      Paint()..color = Colors.white,
+      Paint()..color = isDark ? const Color(0xFF10151A) : Colors.white,
     );
 
-    // Coral verification key badge on the left
     canvas.drawCircle(
       Offset(size.width * 0.27, size.height * 0.52),
       13,
