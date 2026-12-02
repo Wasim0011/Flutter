@@ -1,11 +1,9 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-
 import '../../../../core/router/app_routes.dart';
-import '../../../../core/theme/app_colors.dart';
+// import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/chat_date_formatter.dart';
 import '../../../auth/domain/entities/app_user.dart';
 import '../../../auth/presentation/controllers/onboarding_controller.dart';
@@ -18,6 +16,8 @@ import '../providers/chat_providers.dart';
 import '../providers/wallpaper_providers.dart';
 import '../widgets/chat_display_style.dart';
 import '../widgets/chat_wallpaper_background.dart';
+// import '../../../../core/widgets/user_avatar.dart';
+// import '../../domain/entities/conversation.dart';
 
 /// The messaging screen for one conversation. Layout adapts to the
 /// current user's communication preference via [ChatDisplayStyle] and
@@ -110,16 +110,16 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     );
   }
 
-  String _titleInitial(String title) {
-    final String trimmed = title.trim();
-    if (trimmed.isEmpty) return '?';
-    return trimmed.characters.first.toUpperCase();
-  }
+  // String _titleInitial(String title) {
+  //   final String trimmed = title.trim();
+  //   if (trimmed.isEmpty) return '?';
+  //   return trimmed.characters.first.toUpperCase();
+  // }
 
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final bool isDark = theme.brightness == Brightness.dark;
+    // final bool isDark = theme.brightness == Brightness.dark;
     final bool use24HourFormat = MediaQuery.alwaysUse24HourFormatOf(context);
     final String? currentUserId = ref.watch(authStateChangesProvider).value?.id;
 
@@ -162,19 +162,6 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         titleSpacing: 0,
         title: Row(
           children: <Widget>[
-            CircleAvatar(
-              radius: 18,
-              backgroundColor: isDark
-                  ? const Color(0xFF4FD1C5).withValues(alpha: 0.20)
-                  : AppColors.primaryContainer,
-              child: Text(
-                _titleInitial(widget.title),
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: isDark ? const Color(0xFF4FD1C5) : AppColors.primary,
-                ),
-              ),
-            ),
             const SizedBox(width: 12),
             Expanded(
               child: Text(

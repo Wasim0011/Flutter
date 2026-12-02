@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-
 import '../../../../core/router/app_routes.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../domain/entities/community_group.dart';
 import '../../domain/entities/public_profile.dart';
 import '../controllers/directory_controller.dart';
 import '../controllers/groups_controller.dart';
+import '../../../../core/widgets/user_avatar.dart';
 
 /// Community section: a Directory of all users and a list of public
 /// Groups, in tabs. Reached from the chat home screen's AppBar.
@@ -82,7 +82,11 @@ class _DirectoryTab extends ConsumerWidget {
           itemBuilder: (context, index) {
             final PublicProfile profile = others[index];
             return ListTile(
-              leading: CircleAvatar(child: Text(profile.initials)),
+              leading: UserAvatar(
+                userId: profile.userId,
+                displayName: profile.displayName,
+                radius: 22,
+              ),
               title: Text(profile.displayName),
               subtitle: profile.bio != null
                   ? Text(
@@ -147,7 +151,11 @@ class _GroupsTab extends ConsumerWidget {
             itemBuilder: (context, index) {
               final CommunityGroup group = groups[index];
               return ListTile(
-                leading: const CircleAvatar(child: Icon(Icons.groups)),
+                leading: UserAvatar(
+                  displayName: group.name,
+                  isGroup: true,
+                  radius: 22,
+                ),
                 title: Text(group.name),
                 subtitle: Text(
                   '${group.memberCount} member${group.memberCount == 1 ? '' : 's'}',

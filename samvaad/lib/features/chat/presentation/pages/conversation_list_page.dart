@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-
 import '../../../../core/router/app_routes.dart';
 import '../../../../core/utils/chat_date_formatter.dart';
 import '../../../auth/domain/entities/app_user.dart';
@@ -9,6 +8,7 @@ import '../../../auth/presentation/controllers/onboarding_controller.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../domain/entities/conversation.dart';
 import '../controllers/conversation_list_controller.dart';
+import '../../../../core/widgets/user_avatar.dart';
 
 class ConversationListPage extends ConsumerWidget {
   const ConversationListPage({super.key});
@@ -115,8 +115,11 @@ class _ConversationTile extends ConsumerWidget {
     final DateTime? lastActivity = conversation.lastMessageAt;
 
     return ListTile(
-      leading: CircleAvatar(
-        child: Icon(conversation.isGroup ? Icons.group : Icons.person),
+      leading: UserAvatar(
+        userId: conversation.isGroup ? null : otherId,
+        displayName: title,
+        isGroup: conversation.isGroup,
+        radius: 22,
       ),
       title: Text(
         title,

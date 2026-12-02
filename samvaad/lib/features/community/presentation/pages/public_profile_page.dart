@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-
 import '../../../../core/router/app_routes.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../chat/presentation/providers/chat_providers.dart';
 import '../../domain/entities/public_profile.dart';
 import '../controllers/directory_controller.dart';
+import '../../../../core/widgets/user_avatar.dart';
 
 class PublicProfilePage extends ConsumerStatefulWidget {
   const PublicProfilePage({required this.userId, super.key});
@@ -87,12 +87,11 @@ class _PublicProfilePageState extends ConsumerState<PublicProfilePage> {
               padding: const EdgeInsets.all(24),
               child: Column(
                 children: [
-                  CircleAvatar(
+                  UserAvatar(
+                    userId: profile.userId,
+                    displayName: profile.displayName,
                     radius: 48,
-                    child: Text(
-                      profile.initials,
-                      style: theme.textTheme.headlineMedium,
-                    ),
+                    showBorder: true,
                   ),
                   const SizedBox(height: 16),
                   Text(
