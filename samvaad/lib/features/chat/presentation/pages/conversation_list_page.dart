@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
 import '../../../../core/router/app_routes.dart';
 import '../../../../core/utils/chat_date_formatter.dart';
+import '../../../../core/widgets/user_avatar.dart';
 import '../../../auth/domain/entities/app_user.dart';
 import '../../../auth/presentation/controllers/onboarding_controller.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../domain/entities/conversation.dart';
 import '../controllers/conversation_list_controller.dart';
-import '../../../../core/widgets/user_avatar.dart';
 
 class ConversationListPage extends ConsumerWidget {
   const ConversationListPage({super.key});
@@ -26,6 +27,9 @@ class ConversationListPage extends ConsumerWidget {
     final AsyncValue<List<Conversation>> conversations = ref.watch(
       conversationListProvider(userId),
     );
+    final String? ownDisplayName =
+        ref.watch(displayNameProvider(userId)).value ??
+        authState.value?.displayName;
 
     return Scaffold(
       appBar: AppBar(
@@ -42,10 +46,25 @@ class ConversationListPage extends ConsumerWidget {
             tooltip: 'New group',
             onPressed: () => context.push(AppRoutes.createGroup),
           ),
-          IconButton(
-            icon: const Icon(Icons.account_circle_outlined),
-            tooltip: 'Profile & settings',
-            onPressed: () => context.push(AppRoutes.editProfile),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Semantics(
+              button: true,
+              label: 'Profile & settings',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: () => context.push(AppRoutes.editProfile),
+                child: Padding(
+                  padding: const EdgeInsets.all(6),
+                  child: UserAvatar(
+                    userId: userId,
+                    displayName: ownDisplayName,
+                    radius: 16,
+                    showBorder: true,
+                  ),
+                ),
+              ),
+            ),
           ),
         ],
       ),

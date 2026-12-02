@@ -1,9 +1,13 @@
 import 'dart:io';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import '../../data/repositories/firebase_profile_photo_repository.dart';
 import '../../domain/repositories/profile_photo_repository.dart';
+import '../../../../core/services/profile_photo_cropper.dart';
+
+final Provider<ProfilePhotoCropper> profilePhotoCropperProvider =
+    Provider<ProfilePhotoCropper>((ref) {
+      return const ProfilePhotoCropper();
+    });
 
 final Provider<ProfilePhotoRepository> profilePhotoRepositoryProvider =
     Provider<ProfilePhotoRepository>((ref) {

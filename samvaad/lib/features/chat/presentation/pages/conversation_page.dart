@@ -3,21 +3,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/router/app_routes.dart';
-// import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/chat_date_formatter.dart';
+import '../../../../core/widgets/user_avatar.dart';
 import '../../../auth/domain/entities/app_user.dart';
 import '../../../auth/presentation/controllers/onboarding_controller.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
+import '../../../auth/presentation/providers/profile_photo_providers.dart';
 import '../../../calling/presentation/providers/call_providers.dart';
 import '../../domain/entities/chat_wallpaper.dart';
+import '../../domain/entities/conversation.dart';
 import '../../domain/entities/message.dart';
 import '../controllers/message_thread_controller.dart';
 import '../providers/chat_providers.dart';
 import '../providers/wallpaper_providers.dart';
 import '../widgets/chat_display_style.dart';
 import '../widgets/chat_wallpaper_background.dart';
-// import '../../../../core/widgets/user_avatar.dart';
-// import '../../domain/entities/conversation.dart';
+import '../../../../core/widgets/avatar_preview_dialog.dart';
+
+final conversationDetailsProvider = FutureProvider.autoDispose
+    .family<Conversation?, String>((ref, conversationId) async {
+      final result = await ref
+          .watch(chatRepositoryProvider)
+          .getConversationById(conversationId);
+      return result.fold(onSuccess: (c) => c, onFailure: (_) => null);
+    });
 
 /// The messaging screen for one conversation. Layout adapts to the
 /// current user's communication preference via [ChatDisplayStyle] and
@@ -110,11 +119,118 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     );
   }
 
-  // String _titleInitial(String title) {
-  //   final String trimmed = title.trim();
-  //   if (trimmed.isEmpty) return '?';
-  //   return trimmed.characters.first.toUpperCase();
-  // }
+  void _showConversationInfoSheet({
+    required BuildContext context,
+    required String currentUserId,
+    required String? otherId,
+    required bool isGroup,
+  }) {
+    final ThemeData theme = Theme.of(context);
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        return Consumer(
+          builder: (context, ref, _) {
+            final String? bio = (!isGroup && otherId != null)
+                ? ref.watch(bioProvider(otherId)).value
+                : null;
+            final String? photoUrl = (!isGroup && otherId != null)
+                ? ref.watch(userPhotoUrlProvider(otherId)).value
+                : null;
+
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 14, 24, 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 16),
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.outlineVariant,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    GestureDetector(
+                      onTap: (photoUrl != null && photoUrl.isNotEmpty)
+                          ? () {
+                              Navigator.of(sheetContext).pop();
+                              showFullScreenAvatarViewer(
+                                context: this.context,
+                                userId: otherId,
+                                photoUrl: photoUrl,
+                                displayName: widget.title,
+                              );
+                            }
+                          : null,
+                      child: UserAvatar(
+                        userId: otherId,
+                        photoUrl: photoUrl,
+                        displayName: widget.title,
+                        isGroup: isGroup,
+                        radius: 48,
+                        showBorder: true,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      widget.title,
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (bio != null && bio.trim().isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 6),
+                      Text(
+                        bio.trim(),
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 20),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: <Widget>[
+                        FilledButton.tonalIcon(
+                          onPressed: () {
+                            Navigator.of(sheetContext).pop();
+                            _startCall(currentUserId);
+                          },
+                          icon: const Icon(Icons.videocam_outlined),
+                          label: const Text('Video call'),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: () {
+                            Navigator.of(sheetContext).pop();
+                            this.context.push(
+                              AppRoutes.chatWallpaper,
+                              extra: <String, String>{
+                                'conversationId': widget.conversationId,
+                                'title': widget.title,
+                              },
+                            );
+                          },
+                          icon: const Icon(Icons.wallpaper_outlined),
+                          label: const Text('Wallpaper'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -154,26 +270,52 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       }
     });
 
+    final Conversation? conv = ref
+        .watch(conversationDetailsProvider(widget.conversationId))
+        .value;
+    final bool isGroup = conv?.isGroup ?? false;
+    final String? otherId = isGroup
+        ? null
+        : conv?.otherParticipantId(currentUserId);
+
     final DateTime now = DateTime.now();
 
     return Scaffold(
       appBar: AppBar(
         centerTitle: false,
         titleSpacing: 0,
-        title: Row(
-          children: <Widget>[
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                widget.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
+        title: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => _showConversationInfoSheet(
+            context: context,
+            currentUserId: currentUserId,
+            otherId: otherId,
+            isGroup: isGroup,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+            child: Row(
+              children: <Widget>[
+                UserAvatar(
+                  userId: otherId,
+                  displayName: widget.title,
+                  isGroup: isGroup,
+                  radius: 18,
                 ),
-              ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    widget.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
         actions: <Widget>[
           IconButton(

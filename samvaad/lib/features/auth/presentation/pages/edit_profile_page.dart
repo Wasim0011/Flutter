@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/widgets/app_sign_out_button.dart';
+import '../../../../core/widgets/avatar_preview_dialog.dart';
 import '../../../../core/widgets/user_avatar.dart';
 import '../../domain/entities/app_user.dart';
 import '../controllers/edit_profile_controller.dart';
@@ -40,23 +41,29 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
     _bioController.text = bio ?? '';
   }
 
-  Future<void> _pickAndUpload({
+  Future<void> _pickCropAndUpload({
     required String userId,
     required ImageSource source,
   }) async {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
     try {
       final XFile? picked = await _picker.pickImage(
         source: source,
-        maxWidth: 800,
-        maxHeight: 800,
-        imageQuality: 82,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 92,
         preferredCameraDevice: CameraDevice.front,
       );
       if (picked == null || !mounted) return;
 
+      final File? cropped = await ref
+          .read(profilePhotoCropperProvider)
+          .cropCircular(sourceFile: File(picked.path), isDark: isDark);
+      if (cropped == null || !mounted) return;
+
       final bool ok = await ref
           .read(profilePhotoControllerProvider.notifier)
-          .upload(userId: userId, imageFile: File(picked.path));
+          .upload(userId: userId, imageFile: cropped);
 
       if (ok && mounted) {
         ScaffoldMessenger.of(
@@ -89,9 +96,12 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
 
   void _showPhotoOptions({
     required String userId,
-    required bool hasExistingPhoto,
+    required String? photoUrl,
+    required String? displayName,
   }) {
     final ThemeData theme = Theme.of(context);
+    final bool hasExistingPhoto = photoUrl != null && photoUrl.isNotEmpty;
+
     showModalBottomSheet<void>(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -120,12 +130,29 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                   ),
                 ),
                 const SizedBox(height: 8),
+                if (hasExistingPhoto)
+                  ListTile(
+                    leading: const Icon(Icons.visibility_outlined),
+                    title: const Text('View photo'),
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      showFullScreenAvatarViewer(
+                        context: context,
+                        userId: userId,
+                        photoUrl: photoUrl,
+                        displayName: displayName,
+                      );
+                    },
+                  ),
                 ListTile(
                   leading: const Icon(Icons.camera_alt_outlined),
                   title: const Text('Take photo'),
                   onTap: () {
                     Navigator.of(sheetContext).pop();
-                    _pickAndUpload(userId: userId, source: ImageSource.camera);
+                    _pickCropAndUpload(
+                      userId: userId,
+                      source: ImageSource.camera,
+                    );
                   },
                 ),
                 ListTile(
@@ -133,7 +160,10 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                   title: const Text('Choose from gallery'),
                   onTap: () {
                     Navigator.of(sheetContext).pop();
-                    _pickAndUpload(userId: userId, source: ImageSource.gallery);
+                    _pickCropAndUpload(
+                      userId: userId,
+                      source: ImageSource.gallery,
+                    );
                   },
                 ),
                 if (hasExistingPhoto)
@@ -189,6 +219,9 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
     final EditProfileState state = ref.watch(editProfileControllerProvider);
     final bool isSubmitting = state is EditProfileSubmitting;
     final String? phoneNumber = user?.phoneNumber;
+    final String? resolvedName = _nameController.text.isNotEmpty
+        ? _nameController.text
+        : nameAsync.value;
 
     ref.listen<EditProfileState>(editProfileControllerProvider, (
       previous,
@@ -217,8 +250,8 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                         ? null
                         : () => _showPhotoOptions(
                             userId: userId,
-                            hasExistingPhoto:
-                                photoUrl != null && photoUrl.isNotEmpty,
+                            photoUrl: photoUrl,
+                            displayName: resolvedName,
                           ),
                     child: Stack(
                       alignment: Alignment.center,
@@ -226,9 +259,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                         UserAvatar(
                           userId: userId,
                           photoUrl: photoUrl,
-                          displayName: _nameController.text.isNotEmpty
-                              ? _nameController.text
-                              : nameAsync.value,
+                          displayName: resolvedName,
                           radius: 52,
                           showBorder: true,
                         ),
@@ -291,8 +322,8 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                       ? null
                       : () => _showPhotoOptions(
                           userId: userId,
-                          hasExistingPhoto:
-                              photoUrl != null && photoUrl.isNotEmpty,
+                          photoUrl: photoUrl,
+                          displayName: resolvedName,
                         ),
                   child: Text(
                     photoUrl != null && photoUrl.isNotEmpty
