@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import '../../features/auth/presentation/providers/profile_photo_providers.dart';
 import '../theme/app_colors.dart';
 
@@ -62,17 +61,18 @@ class UserAvatar extends ConsumerWidget {
     final bool hasImage =
         !isGroup && resolvedUrl != null && resolvedUrl.trim().isNotEmpty;
     final String initials = initialsFor(displayName);
+    final double diameter = radius * 2;
 
-    Widget fallbackContent() {
+    Widget fallbackCircle() {
+      Widget content;
       if (isGroup) {
-        return Icon(
+        content = Icon(
           Icons.groups_rounded,
           size: radius * 1.05,
           color: foreground,
         );
-      }
-      if (initials.isNotEmpty) {
-        return Text(
+      } else if (initials.isNotEmpty) {
+        content = Text(
           initials,
           style: TextStyle(
             fontSize: radius * 0.78,
@@ -81,39 +81,50 @@ class UserAvatar extends ConsumerWidget {
             letterSpacing: 0.3,
           ),
         );
+      } else {
+        content = Icon(
+          Icons.person_rounded,
+          size: radius * 1.05,
+          color: foreground,
+        );
       }
-      return Icon(Icons.person_rounded, size: radius * 1.05, color: foreground);
+
+      return Container(
+        width: diameter,
+        height: diameter,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: background,
+          border: showBorder
+              ? Border.all(
+                  color: foreground.withValues(alpha: 0.45),
+                  width: 1.5,
+                )
+              : null,
+        ),
+        alignment: Alignment.center,
+        child: content,
+      );
     }
 
-    final Widget circle = Container(
-      width: radius * 2,
-      height: radius * 2,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: background,
-        border: showBorder
-            ? Border.all(color: foreground.withValues(alpha: 0.55), width: 2.2)
-            : null,
-      ),
-      clipBehavior: Clip.antiAlias,
-      alignment: Alignment.center,
-      child: hasImage
-          ? Image.network(
+    final Widget avatar = hasImage
+        ? ClipOval(
+            child: Image.network(
               resolvedUrl,
-              width: radius * 2,
-              height: radius * 2,
+              width: diameter,
+              height: diameter,
               fit: BoxFit.cover,
-              errorBuilder: (context, error, stackTrace) => fallbackContent(),
-            )
-          : fallbackContent(),
-    );
+              errorBuilder: (context, error, stackTrace) => fallbackCircle(),
+            ),
+          )
+        : fallbackCircle();
 
     return Semantics(
       image: true,
       label: displayName != null && displayName!.trim().isNotEmpty
           ? '${displayName!.trim()} avatar'
           : (isGroup ? 'Group avatar' : 'User avatar'),
-      child: circle,
+      child: avatar,
     );
   }
 }
