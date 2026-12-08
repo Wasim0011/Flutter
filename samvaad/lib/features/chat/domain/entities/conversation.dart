@@ -1,16 +1,5 @@
 /// A conversation between two or more users — either a direct (1:1)
 /// exchange or a named group.
-///
-/// `title` is nullable and only meaningful for groups; direct
-/// conversations derive their display name from the other participant
-/// at the presentation layer (this entity doesn't know about display
-/// names — that's `AppUser`'s job, kept out of this feature to avoid
-/// a circular dependency between chat and auth).
-///
-/// `lastMessagePreview`/`lastMessageAt` are deliberately denormalized
-/// onto the conversation itself rather than requiring a separate query
-/// per conversation to show a list preview — a common, deliberate
-/// Firestore modeling choice for exactly this "list of chats" use case.
 class Conversation {
   const Conversation({
     required this.id,
@@ -20,6 +9,7 @@ class Conversation {
     this.title,
     this.lastMessagePreview,
     this.lastMessageAt,
+    this.unreadCounts = const <String, int>{},
   });
 
   final String id;
@@ -30,12 +20,16 @@ class Conversation {
   final String? lastMessagePreview;
   final DateTime? lastMessageAt;
 
+  /// Map of `userId -> unread message count` for each participant.
+  final Map<String, int> unreadCounts;
+
   bool get isGroup => type == ConversationType.group;
 
+  /// Returns how many unread messages [userId] currently has in this chat.
+  int unreadCountFor(String userId) => unreadCounts[userId] ?? 0;
+
   /// For a direct conversation, returns the participant id that isn't
-  /// [currentUserId]. Returns null for groups, or if [currentUserId]
-  /// isn't actually a participant (a defensive case that shouldn't
-  /// happen in practice, but this entity has no way to enforce it).
+  /// [currentUserId].
   String? otherParticipantId(String currentUserId) {
     if (isGroup) return null;
     return participantIds.where((id) => id != currentUserId).firstOrNull;
@@ -51,7 +45,8 @@ class Conversation {
           other.createdAt == createdAt &&
           other.title == title &&
           other.lastMessagePreview == lastMessagePreview &&
-          other.lastMessageAt == lastMessageAt);
+          other.lastMessageAt == lastMessageAt &&
+          _mapEquals(other.unreadCounts, unreadCounts));
 
   @override
   int get hashCode => Object.hash(
@@ -62,6 +57,9 @@ class Conversation {
     title,
     lastMessagePreview,
     lastMessageAt,
+    Object.hashAllUnordered(
+      unreadCounts.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
   );
 
   @override
@@ -75,6 +73,14 @@ bool _listEquals(List<String> a, List<String> b) {
   if (a.length != b.length) return false;
   for (int i = 0; i < a.length; i++) {
     if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+bool _mapEquals(Map<String, int> a, Map<String, int> b) {
+  if (a.length != b.length) return false;
+  for (final MapEntry<String, int> entry in a.entries) {
+    if (b[entry.key] != entry.value) return false;
   }
   return true;
 }

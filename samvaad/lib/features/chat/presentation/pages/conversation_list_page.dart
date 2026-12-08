@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-
 import '../../../../core/router/app_routes.dart';
+import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/chat_date_formatter.dart';
 import '../../../../core/widgets/user_avatar.dart';
 import '../../../auth/domain/entities/app_user.dart';
@@ -126,12 +126,18 @@ class _ConversationTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ThemeData theme = Theme.of(context);
+    final bool isDark = theme.brightness == Brightness.dark;
     final bool use24HourFormat = MediaQuery.alwaysUse24HourFormatOf(context);
     final String? otherId = conversation.otherParticipantId(currentUserId);
     final String title = conversation.isGroup
         ? (conversation.title ?? 'Group')
         : _resolveDirectTitle(ref, otherId);
     final DateTime? lastActivity = conversation.lastMessageAt;
+    final int unreadCount = conversation.unreadCountFor(currentUserId);
+    final bool hasUnread = unreadCount > 0;
+    final Color badgeColor = isDark
+        ? const Color(0xFF4FD1C5)
+        : AppColors.primary;
 
     return ListTile(
       leading: UserAvatar(
@@ -145,24 +151,71 @@ class _ConversationTile extends ConsumerWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: theme.textTheme.titleMedium?.copyWith(
-          fontWeight: FontWeight.w600,
+          fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w600,
         ),
       ),
       subtitle: Text(
         conversation.lastMessagePreview ?? 'No messages yet',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
+        style: hasUnread
+            ? theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurface,
+                fontWeight: FontWeight.w600,
+              )
+            : null,
       ),
-      trailing: lastActivity == null
+      trailing: lastActivity == null && !hasUnread
           ? null
-          : Text(
-              ChatDateFormatter.formatConversationListTime(
-                lastActivity,
-                use24HourFormat: use24HourFormat,
-              ),
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
+          : Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (lastActivity != null)
+                  Text(
+                    ChatDateFormatter.formatConversationListTime(
+                      lastActivity,
+                      use24HourFormat: use24HourFormat,
+                    ),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: hasUnread
+                          ? badgeColor
+                          : theme.colorScheme.onSurfaceVariant,
+                      fontWeight: hasUnread ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                if (hasUnread) ...<Widget>[
+                  const SizedBox(height: 5),
+                  Semantics(
+                    container: true,
+                    label: '$unreadCount unread messages',
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 3,
+                      ),
+                      constraints: const BoxConstraints(minWidth: 22),
+                      decoration: BoxDecoration(
+                        color: badgeColor,
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      child: Text(
+                        unreadCount > 99 ? '99+' : '$unreadCount',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: isDark
+                              ? const Color(0xFF10151A)
+                              : Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 11,
+                          height: 1.2,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
             ),
       onTap: () {
         context.push(

@@ -24,6 +24,11 @@ class FakeChatRepository implements ChatRepository {
   }
 
   @override
+  Future<Result<void>> markConversationAsRead({
+    required String conversationId,
+    required String userId,
+  }) async => const Result.success(null);
+  @override
   Stream<List<Conversation>> watchConversations(String userId) {
     return Stream<List<Conversation>>.multi((controller) {
       controller.add(

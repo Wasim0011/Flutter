@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/router/app_routes.dart';
 import '../../../../core/utils/chat_date_formatter.dart';
+import '../../../../core/widgets/avatar_preview_dialog.dart';
 import '../../../../core/widgets/user_avatar.dart';
 import '../../../auth/domain/entities/app_user.dart';
 import '../../../auth/presentation/controllers/onboarding_controller.dart';
@@ -18,7 +19,7 @@ import '../providers/chat_providers.dart';
 import '../providers/wallpaper_providers.dart';
 import '../widgets/chat_display_style.dart';
 import '../widgets/chat_wallpaper_background.dart';
-import '../../../../core/widgets/avatar_preview_dialog.dart';
+import '../widgets/message_status_icon.dart';
 
 final conversationDetailsProvider = FutureProvider.autoDispose
     .family<Conversation?, String>((ref, conversationId) async {
@@ -28,9 +29,7 @@ final conversationDetailsProvider = FutureProvider.autoDispose
       return result.fold(onSuccess: (c) => c, onFailure: (_) => null);
     });
 
-/// The messaging screen for one conversation. Layout adapts to the
-/// current user's communication preference via [ChatDisplayStyle] and
-/// renders the conversation's active [ChatWallpaper].
+/// The messaging screen for one conversation.
 class ConversationPage extends ConsumerStatefulWidget {
   const ConversationPage({
     required this.conversationId,
@@ -48,11 +47,38 @@ class ConversationPage extends ConsumerStatefulWidget {
 class _ConversationPageState extends ConsumerState<ConversationPage> {
   final _textController = TextEditingController();
   Timer? _midnightTimer;
+  String? _lastReadSyncSignature;
 
   @override
   void initState() {
     super.initState();
     _scheduleMidnightRefresh();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final String? userId = ref.read(authStateChangesProvider).value?.id;
+      if (userId != null) {
+        _syncReadReceipts(userId: userId, signature: 'initial');
+      }
+    });
+  }
+
+  Future<void> _syncReadReceipts({
+    required String userId,
+    required String signature,
+  }) async {
+    if (_lastReadSyncSignature == signature) return;
+    _lastReadSyncSignature = signature;
+
+    final result = await ref
+        .read(chatRepositoryProvider)
+        .markConversationAsRead(
+          conversationId: widget.conversationId,
+          userId: userId,
+        );
+
+    if (result.isFailure && mounted && _lastReadSyncSignature == signature) {
+      _lastReadSyncSignature = null;
+    }
   }
 
   void _scheduleMidnightRefresh() {
@@ -235,7 +261,6 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    // final bool isDark = theme.brightness == Brightness.dark;
     final bool use24HourFormat = MediaQuery.alwaysUse24HourFormatOf(context);
     final String? currentUserId = ref.watch(authStateChangesProvider).value?.id;
 
@@ -250,6 +275,16 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       preferenceAsync.value,
     );
 
+    final Conversation? conv = ref
+        .watch(conversationDetailsProvider(widget.conversationId))
+        .value;
+    final bool isGroup = conv?.isGroup ?? false;
+    final String? otherId = isGroup
+        ? null
+        : conv?.otherParticipantId(currentUserId);
+    final List<String> participantIds =
+        conv?.participantIds ?? const <String>[];
+
     final ChatWallpaper wallpaper =
         ref.watch(conversationWallpaperProvider(widget.conversationId)).value ??
         const ChatWallpaper.defaultWallpaper();
@@ -258,6 +293,20 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       messageThreadProvider(widget.conversationId),
     );
     final SendMessageState sendState = ref.watch(sendMessageControllerProvider);
+
+    final List<Message>? currentMessages = messagesAsync.value;
+    if (currentMessages != null && currentMessages.isNotEmpty) {
+      final Message latest = currentMessages.last;
+      final bool hasUnreadIncoming = currentMessages.any(
+        (m) => m.senderId != currentUserId && !m.readBy.contains(currentUserId),
+      );
+      if (hasUnreadIncoming) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _syncReadReceipts(userId: currentUserId, signature: latest.id);
+        });
+      }
+    }
 
     ref.listen<SendMessageState>(sendMessageControllerProvider, (
       previous,
@@ -269,14 +318,6 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         );
       }
     });
-
-    final Conversation? conv = ref
-        .watch(conversationDetailsProvider(widget.conversationId))
-        .value;
-    final bool isGroup = conv?.isGroup ?? false;
-    final String? otherId = isGroup
-        ? null
-        : conv?.otherParticipantId(currentUserId);
 
     final DateTime now = DateTime.now();
 
@@ -416,6 +457,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                         isMine: isMine,
                         style: style,
                         use24HourFormat: use24HourFormat,
+                        participantIds: participantIds,
                       );
 
                       final Widget messageWidget =
@@ -540,12 +582,14 @@ class _MessageBubble extends StatelessWidget {
     required this.isMine,
     required this.style,
     required this.use24HourFormat,
+    required this.participantIds,
   });
 
   final Message message;
   final bool isMine;
   final ChatDisplayStyle style;
   final bool use24HourFormat;
+  final List<String> participantIds;
 
   @override
   Widget build(BuildContext context) {
@@ -600,17 +644,30 @@ class _MessageBubble extends StatelessWidget {
                     style.fontScale,
               ),
             ),
-            if (style.showTimestamps) ...<Widget>[
+            if (style.showTimestamps || isMine) ...<Widget>[
               const SizedBox(height: 4),
-              Text(
-                ChatDateFormatter.formatMessageTime(
-                  message.sentAt,
-                  use24HourFormat: use24HourFormat,
-                ),
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontSize: 11,
-                  color: timestampColor,
-                ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (style.showTimestamps)
+                    Text(
+                      ChatDateFormatter.formatMessageTime(
+                        message.sentAt,
+                        use24HourFormat: use24HourFormat,
+                      ),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 11,
+                        color: timestampColor,
+                      ),
+                    ),
+                  if (isMine) ...<Widget>[
+                    const SizedBox(width: 4),
+                    MessageStatusIcon(
+                      status: message.statusFor(participantIds: participantIds),
+                      defaultColor: timestampColor,
+                    ),
+                  ],
+                ],
               ),
             ],
           ],

@@ -2,13 +2,7 @@ import '../../../../core/error/result.dart';
 import '../entities/conversation.dart';
 import '../entities/message.dart';
 
-/// Contract for chat persistence and real-time delivery, implemented
-/// against Firestore in Milestone 3.2.
-///
-/// Two streaming methods (`watchConversations`, `watchMessages`)
-/// reflect the decision that chat should feel live — Firestore
-/// snapshot listeners underneath, but that's an implementation detail
-/// this interface doesn't expose.
+/// Contract for chat persistence and real-time delivery.
 abstract interface class ChatRepository {
   /// Live list of conversations [userId] participates in, ordered by
   /// most recent activity first.
@@ -19,8 +13,7 @@ abstract interface class ChatRepository {
 
   /// Creates a new direct (1:1) conversation between [currentUserId]
   /// and [otherUserId], or returns the existing one if a direct
-  /// conversation between these two users already exists — callers
-  /// should not need to check for duplicates themselves.
+  /// conversation between these two users already exists.
   Future<Result<Conversation>> createOrGetDirectConversation({
     required String currentUserId,
     required String otherUserId,
@@ -34,16 +27,21 @@ abstract interface class ChatRepository {
     required String title,
   });
 
-  /// Fetches a single conversation by id, used when something needs
-  /// its full participant list (e.g. initiating a call from the
-  /// conversation screen) without subscribing to the whole
-  /// conversation-list stream just for one lookup.
+  /// Fetches a single conversation by id.
   Future<Result<Conversation>> getConversationById(String conversationId);
 
-  /// Sends a text message into [conversationId].
+  /// Sends a text message into [conversationId] and increments unread counts
+  /// for all recipients.
   Future<Result<void>> sendMessage({
     required String conversationId,
     required String senderId,
     required String text,
+  });
+
+  /// Marks unread messages in [conversationId] as delivered and read by
+  /// [userId], and resets [userId]'s unread counter to zero.
+  Future<Result<void>> markConversationAsRead({
+    required String conversationId,
+    required String userId,
   });
 }

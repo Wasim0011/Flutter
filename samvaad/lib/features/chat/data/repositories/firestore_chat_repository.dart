@@ -1,34 +1,27 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+
 import '../../../../core/error/failure.dart';
 import '../../../../core/error/result.dart';
 import '../../domain/entities/conversation.dart';
 import '../../domain/entities/message.dart';
 import '../../domain/repositories/chat_repository.dart';
 
+typedef _JsonMap = Map<String, dynamic>;
+
 /// Firestore implementation of [ChatRepository].
-///
-/// Data model:
-/// - `conversations/{id}` — participantIds, type, title, lastMessage*,
-///   and `directKey` (direct conversations only — see below).
-/// - `conversations/{id}/messages/{id}` — subcollection, one doc per message.
-///
-/// `directKey` is the two participant ids sorted and joined
-/// (e.g. "u1_u2"), stored only on direct conversations. This lets
-/// `createOrGetDirectConversation` do a single exact-match query
-/// instead of an array-contains query it would then have to filter
-/// client-side — a deliberate modeling choice to keep that lookup
-/// both correct and cheap.
 class FirestoreChatRepository implements ChatRepository {
   FirestoreChatRepository({FirebaseFirestore? firestore})
     : _firestore = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _firestore;
 
-  CollectionReference<Map<String, dynamic>> get _conversations =>
+  CollectionReference<_JsonMap> get _conversations =>
       _firestore.collection('conversations');
 
   String _directKeyFor(String a, String b) {
-    final List<String> sorted = [a, b]..sort();
+    final List<String> sorted = <String>[a, b]..sort();
     return sorted.join('_');
   }
 
@@ -38,7 +31,22 @@ class FirestoreChatRepository implements ChatRepository {
         .where('participantIds', arrayContains: userId)
         .orderBy('lastMessageAt', descending: true)
         .snapshots()
-        .map((snapshot) => snapshot.docs.map(_conversationFromDoc).toList());
+        .map((snapshot) {
+          final List<Conversation> list = snapshot.docs
+              .map(_conversationFromDoc)
+              .toList();
+          for (final Conversation conv in list) {
+            if (conv.unreadCountFor(userId) > 0) {
+              unawaited(
+                _markRecentMessagesDelivered(
+                  conversationId: conv.id,
+                  userId: userId,
+                ),
+              );
+            }
+          }
+          return list;
+        });
   }
 
   @override
@@ -58,7 +66,7 @@ class FirestoreChatRepository implements ChatRepository {
   }) async {
     try {
       final String key = _directKeyFor(currentUserId, otherUserId);
-      final existing = await _conversations
+      final QuerySnapshot<_JsonMap> existing = await _conversations
           .where('participantIds', arrayContains: currentUserId)
           .where('directKey', isEqualTo: key)
           .limit(1)
@@ -69,21 +77,29 @@ class FirestoreChatRepository implements ChatRepository {
       }
 
       final DateTime now = DateTime.now();
-      final docRef = await _conversations.add({
-        'type': ConversationType.direct.name,
-        'participantIds': [currentUserId, otherUserId],
-        'directKey': key,
-        'createdAt': Timestamp.fromDate(now),
-        'lastMessagePreview': null,
-        'lastMessageAt': Timestamp.fromDate(now),
-      });
+      final Map<String, int> initialUnread = <String, int>{
+        currentUserId: 0,
+        otherUserId: 0,
+      };
+      final DocumentReference<_JsonMap> docRef = await _conversations.add(
+        <String, dynamic>{
+          'type': ConversationType.direct.name,
+          'participantIds': <String>[currentUserId, otherUserId],
+          'directKey': key,
+          'createdAt': Timestamp.fromDate(now),
+          'lastMessagePreview': null,
+          'lastMessageAt': Timestamp.fromDate(now),
+          'unreadCounts': initialUnread,
+        },
+      );
 
       return Result.success(
         Conversation(
           id: docRef.id,
           type: ConversationType.direct,
-          participantIds: [currentUserId, otherUserId],
+          participantIds: <String>[currentUserId, otherUserId],
           createdAt: now,
+          unreadCounts: initialUnread,
         ),
       );
     } catch (e) {
@@ -99,16 +115,24 @@ class FirestoreChatRepository implements ChatRepository {
   }) async {
     try {
       final DateTime now = DateTime.now();
-      final Set<String> allParticipants = {currentUserId, ...participantIds};
+      final Set<String> allParticipants = <String>{
+        currentUserId,
+        ...participantIds,
+      };
+      final Map<String, int> initialUnread = <String, int>{
+        for (final String uid in allParticipants) uid: 0,
+      };
 
-      final docRef = await _conversations.add({
-        'type': ConversationType.group.name,
-        'participantIds': allParticipants.toList(),
-        'title': title,
-        'createdAt': Timestamp.fromDate(now),
-        'lastMessagePreview': null,
-        'lastMessageAt': Timestamp.fromDate(now),
-      });
+      final DocumentReference<_JsonMap> docRef = await _conversations
+          .add(<String, dynamic>{
+            'type': ConversationType.group.name,
+            'participantIds': allParticipants.toList(),
+            'title': title,
+            'createdAt': Timestamp.fromDate(now),
+            'lastMessagePreview': null,
+            'lastMessageAt': Timestamp.fromDate(now),
+            'unreadCounts': initialUnread,
+          });
 
       return Result.success(
         Conversation(
@@ -117,6 +141,7 @@ class FirestoreChatRepository implements ChatRepository {
           participantIds: allParticipants.toList(),
           createdAt: now,
           title: title,
+          unreadCounts: initialUnread,
         ),
       );
     } catch (e) {
@@ -129,7 +154,9 @@ class FirestoreChatRepository implements ChatRepository {
     String conversationId,
   ) async {
     try {
-      final doc = await _conversations.doc(conversationId).get();
+      final DocumentSnapshot<_JsonMap> doc = await _conversations
+          .doc(conversationId)
+          .get();
       if (!doc.exists) {
         return const Result.failure(
           Failure.unexpected('Conversation not found.'),
@@ -149,25 +176,44 @@ class FirestoreChatRepository implements ChatRepository {
   }) async {
     try {
       final DateTime now = DateTime.now();
-      final conversationRef = _conversations.doc(conversationId);
+      final DocumentReference<_JsonMap> conversationRef = _conversations.doc(
+        conversationId,
+      );
 
-      // Two writes, not a transaction: the message write and the
-      // preview-update are both idempotent-ish and eventually
-      // consistent is acceptable here (a stale list preview for a
-      // moment is a cosmetic issue, not a correctness one). A
-      // transaction would be the right call if lastMessageAt were
-      // ever used for something order-sensitive beyond display.
-      await conversationRef.collection('messages').add({
+      final DocumentSnapshot<_JsonMap> convSnap = await conversationRef.get();
+      final List<String> participants = convSnap.exists
+          ? List<String>.from(
+              convSnap.data()?['participantIds'] as List? ?? const <String>[],
+            )
+          : const <String>[];
+
+      await conversationRef.collection('messages').add(<String, dynamic>{
         'senderId': senderId,
         'text': text,
         'sentAt': Timestamp.fromDate(now),
         'type': MessageType.text.name,
+        'deliveredTo': const <String>[],
+        'readBy': const <String>[],
       });
 
-      await conversationRef.set({
+      final Map<String, Object?> metadataUpdate = <String, Object?>{
         'lastMessagePreview': text,
         'lastMessageAt': Timestamp.fromDate(now),
-      }, SetOptions(merge: true));
+      };
+      for (final String uid in participants) {
+        if (uid != senderId) {
+          metadataUpdate['unreadCounts.$uid'] = FieldValue.increment(1);
+        }
+      }
+
+      if (convSnap.exists) {
+        await conversationRef.update(metadataUpdate);
+      } else {
+        await conversationRef.set(<String, dynamic>{
+          'lastMessagePreview': text,
+          'lastMessageAt': Timestamp.fromDate(now),
+        }, SetOptions(merge: true));
+      }
 
       return const Result.success(null);
     } catch (e) {
@@ -175,10 +221,114 @@ class FirestoreChatRepository implements ChatRepository {
     }
   }
 
-  Conversation _conversationFromDoc(
-    DocumentSnapshot<Map<String, dynamic>> doc,
-  ) {
-    final data = doc.data()!;
+  @override
+  Future<Result<void>> markConversationAsRead({
+    required String conversationId,
+    required String userId,
+  }) async {
+    try {
+      final DocumentReference<_JsonMap> conversationRef = _conversations.doc(
+        conversationId,
+      );
+
+      try {
+        await conversationRef.update(<String, Object?>{
+          'unreadCounts.$userId': 0,
+        });
+      } on FirebaseException catch (e) {
+        if (e.code != 'not-found') rethrow;
+      }
+
+      final QuerySnapshot<_JsonMap> recentSnap = await conversationRef
+          .collection('messages')
+          .orderBy('sentAt', descending: true)
+          .limit(50)
+          .get();
+
+      final WriteBatch batch = _firestore.batch();
+      int pendingWrites = 0;
+
+      for (final QueryDocumentSnapshot<_JsonMap> doc in recentSnap.docs) {
+        final _JsonMap data = doc.data();
+        final String senderId = data['senderId'] as String? ?? '';
+        if (senderId == userId) continue;
+
+        final List<String> readBy = List<String>.from(
+          data['readBy'] as List? ?? const <String>[],
+        );
+        if (readBy.contains(userId)) continue;
+
+        batch.update(doc.reference, <String, dynamic>{
+          'deliveredTo': FieldValue.arrayUnion(<String>[userId]),
+          'readBy': FieldValue.arrayUnion(<String>[userId]),
+        });
+        pendingWrites++;
+      }
+
+      if (pendingWrites > 0) {
+        await batch.commit();
+      }
+
+      return const Result.success(null);
+    } catch (e) {
+      return Result.failure(Failure.unexpected(e.toString()));
+    }
+  }
+
+  Future<void> _markRecentMessagesDelivered({
+    required String conversationId,
+    required String userId,
+  }) async {
+    try {
+      final QuerySnapshot<_JsonMap> recentSnap = await _conversations
+          .doc(conversationId)
+          .collection('messages')
+          .orderBy('sentAt', descending: true)
+          .limit(20)
+          .get();
+
+      final WriteBatch batch = _firestore.batch();
+      int pendingWrites = 0;
+
+      for (final QueryDocumentSnapshot<_JsonMap> doc in recentSnap.docs) {
+        final _JsonMap data = doc.data();
+        final String senderId = data['senderId'] as String? ?? '';
+        if (senderId == userId) continue;
+
+        final List<String> deliveredTo = List<String>.from(
+          data['deliveredTo'] as List? ?? const <String>[],
+        );
+        final List<String> readBy = List<String>.from(
+          data['readBy'] as List? ?? const <String>[],
+        );
+        if (deliveredTo.contains(userId) || readBy.contains(userId)) continue;
+
+        batch.update(doc.reference, <String, dynamic>{
+          'deliveredTo': FieldValue.arrayUnion(<String>[userId]),
+        });
+        pendingWrites++;
+      }
+
+      if (pendingWrites > 0) {
+        await batch.commit();
+      }
+    } catch (_) {
+      // Best-effort background delivery receipt.
+    }
+  }
+
+  Conversation _conversationFromDoc(DocumentSnapshot<_JsonMap> doc) {
+    final _JsonMap data = doc.data()!;
+    final Map<String, int> parsedUnread = <String, int>{};
+    final Object? rawUnread = data['unreadCounts'];
+    if (rawUnread is Map) {
+      for (final MapEntry<Object?, Object?> entry in rawUnread.entries) {
+        if (entry.key is String && entry.value is num) {
+          parsedUnread[entry.key! as String] = (entry.value! as num).toInt();
+        }
+      }
+    }
+
     return Conversation(
       id: doc.id,
       type: ConversationType.values.firstWhere((t) => t.name == data['type']),
@@ -187,11 +337,12 @@ class FirestoreChatRepository implements ChatRepository {
       title: data['title'] as String?,
       lastMessagePreview: data['lastMessagePreview'] as String?,
       lastMessageAt: (data['lastMessageAt'] as Timestamp?)?.toDate(),
+      unreadCounts: parsedUnread,
     );
   }
 
-  Message _messageFromDoc(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
-    final data = doc.data();
+  Message _messageFromDoc(QueryDocumentSnapshot<_JsonMap> doc) {
+    final _JsonMap data = doc.data();
     return Message(
       id: doc.id,
       conversationId: doc.reference.parent.parent!.id,
@@ -199,6 +350,10 @@ class FirestoreChatRepository implements ChatRepository {
       text: data['text'] as String,
       sentAt: (data['sentAt'] as Timestamp).toDate(),
       type: MessageType.values.firstWhere((t) => t.name == data['type']),
+      deliveredTo: List<String>.from(
+        data['deliveredTo'] as List? ?? const <String>[],
+      ),
+      readBy: List<String>.from(data['readBy'] as List? ?? const <String>[]),
     );
   }
 }

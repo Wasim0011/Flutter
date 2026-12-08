@@ -1,9 +1,16 @@
+/// Delivery and read state of an outgoing message.
+enum MessageDeliveryStatus {
+  /// Stored on the server, awaiting delivery to recipient(s).
+  sent,
+
+  /// Received on recipient(s)' device, not yet opened.
+  delivered,
+
+  /// Opened and read by recipient(s).
+  read,
+}
+
 /// A single message within a conversation.
-///
-/// Deliberately minimal for v1 — text only. `type` exists as an enum
-/// (not a bool `isText`) specifically so adding image/voice-note
-/// support later is a new enum case plus new handling, not a
-/// structural rework of this entity.
 class Message {
   const Message({
     required this.id,
@@ -12,6 +19,8 @@ class Message {
     required this.text,
     required this.sentAt,
     this.type = MessageType.text,
+    this.deliveredTo = const <String>[],
+    this.readBy = const <String>[],
   });
 
   final String id;
@@ -20,6 +29,32 @@ class Message {
   final String text;
   final DateTime sentAt;
   final MessageType type;
+
+  /// User IDs of recipients whose devices have received this message.
+  final List<String> deliveredTo;
+
+  /// User IDs of recipients who have opened and read this message.
+  final List<String> readBy;
+
+  /// Computes the aggregate delivery status across all recipients in
+  /// [participantIds] (excluding [senderId]).
+  MessageDeliveryStatus statusFor({required List<String> participantIds}) {
+    final List<String> recipients = participantIds
+        .where((id) => id != senderId)
+        .toList();
+    if (recipients.isEmpty) {
+      return MessageDeliveryStatus.sent;
+    }
+    if (recipients.every(readBy.contains)) {
+      return MessageDeliveryStatus.read;
+    }
+    if (recipients.every(
+      (id) => deliveredTo.contains(id) || readBy.contains(id),
+    )) {
+      return MessageDeliveryStatus.delivered;
+    }
+    return MessageDeliveryStatus.sent;
+  }
 
   @override
   bool operator ==(Object other) =>
@@ -30,19 +65,33 @@ class Message {
           other.senderId == senderId &&
           other.text == text &&
           other.sentAt == sentAt &&
-          other.type == type);
+          other.type == type &&
+          _listEquals(other.deliveredTo, deliveredTo) &&
+          _listEquals(other.readBy, readBy));
 
   @override
-  int get hashCode =>
-      Object.hash(id, conversationId, senderId, text, sentAt, type);
+  int get hashCode => Object.hash(
+    id,
+    conversationId,
+    senderId,
+    text,
+    sentAt,
+    type,
+    Object.hashAll(deliveredTo),
+    Object.hashAll(readBy),
+  );
 
   @override
   String toString() =>
       'Message(id: $id, senderId: $senderId, text: $text, sentAt: $sentAt)';
 }
 
-enum MessageType {
-  text,
-  // Future: image, voiceNote, signVideo — deliberately not built yet,
-  // this enum is the extension point when they are.
+enum MessageType { text }
+
+bool _listEquals(List<String> a, List<String> b) {
+  if (a.length != b.length) return false;
+  for (int i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
