@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:samvaad/core/error/result.dart';
+import 'package:samvaad/core/providers/notification_providers.dart';
+import 'package:samvaad/core/services/push_notification_service.dart';
 import 'package:samvaad/features/auth/domain/entities/app_user.dart';
 import 'package:samvaad/features/auth/presentation/controllers/onboarding_controller.dart';
 import 'package:samvaad/features/auth/presentation/providers/auth_providers.dart';
@@ -15,6 +17,19 @@ import 'package:samvaad/features/chat/presentation/pages/conversation_list_page.
 import 'package:samvaad/features/chat/presentation/pages/conversation_page.dart';
 import 'package:samvaad/features/chat/presentation/providers/chat_providers.dart';
 import 'package:samvaad/features/chat/presentation/widgets/message_status_icon.dart';
+
+class _NoopPushNotificationService implements PushNotificationService {
+  @override
+  Future<void> bindUser({
+    required String userId,
+    required String? Function() activeConversationIdReader,
+    required void Function(String conversationId, String title)
+    onOpenConversation,
+  }) async {}
+
+  @override
+  Future<void> unbindUser(String userId) async {}
+}
 
 class _FakeReceiptChatRepository implements ChatRepository {
   _FakeReceiptChatRepository({
@@ -67,6 +82,18 @@ class _FakeReceiptChatRepository implements ChatRepository {
     markedReadCalls.add('$conversationId:$userId');
     return const Result.success(null);
   }
+
+  @override
+  Future<Result<void>> deleteConversationForUser({
+    required String conversationId,
+    required String userId,
+  }) async => const Result.success(null);
+
+  @override
+  Future<Result<void>> clearConversationHistoryForUser({
+    required String conversationId,
+    required String userId,
+  }) async => const Result.success(null);
 }
 
 void main() {
@@ -187,6 +214,9 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
+            pushNotificationServiceProvider.overrideWithValue(
+              _NoopPushNotificationService(),
+            ),
             authStateChangesProvider.overrideWith(
               (ref) => Stream<AppUser?>.value(
                 const AppUser(id: 'u1', phoneNumber: '+919876543210'),

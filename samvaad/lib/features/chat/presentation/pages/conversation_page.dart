@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../../core/providers/notification_providers.dart';
 import '../../../../core/router/app_routes.dart';
 import '../../../../core/utils/chat_date_formatter.dart';
 import '../../../../core/widgets/avatar_preview_dialog.dart';
@@ -48,13 +49,18 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   final _textController = TextEditingController();
   Timer? _midnightTimer;
   String? _lastReadSyncSignature;
+  late final ActiveConversationNotifier _activeConversationNotifier;
 
   @override
   void initState() {
     super.initState();
+    _activeConversationNotifier = ref.read(
+      activeConversationIdProvider.notifier,
+    );
     _scheduleMidnightRefresh();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      _activeConversationNotifier.setActive(widget.conversationId);
       final String? userId = ref.read(authStateChangesProvider).value?.id;
       if (userId != null) {
         _syncReadReceipts(userId: userId, signature: 'initial');
@@ -92,6 +98,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
 
   @override
   void dispose() {
+    _activeConversationNotifier.setActive(null);
     _midnightTimer?.cancel();
     _textController.dispose();
     super.dispose();
@@ -108,6 +115,76 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
           text: text,
         );
     _textController.clear();
+  }
+
+  Future<void> _confirmClearOrDelete({
+    required String currentUserId,
+    required bool deleteConversation,
+  }) async {
+    final ThemeData theme = Theme.of(context);
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text(
+            deleteConversation
+                ? 'Delete chat with ${widget.title}?'
+                : 'Clear this chat?',
+          ),
+          content: Text(
+            deleteConversation
+                ? 'Messages will be cleared for you and this chat will be removed from your chat list.'
+                : 'Messages in this chat will be cleared from your view.',
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: theme.colorScheme.error,
+                foregroundColor: theme.colorScheme.onError,
+              ),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(deleteConversation ? 'Delete' : 'Clear'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    final repo = ref.read(chatRepositoryProvider);
+    final result = deleteConversation
+        ? await repo.deleteConversationForUser(
+            conversationId: widget.conversationId,
+            userId: currentUserId,
+          )
+        : await repo.clearConversationHistoryForUser(
+            conversationId: widget.conversationId,
+            userId: currentUserId,
+          );
+
+    if (!mounted) return;
+    result.fold(
+      onSuccess: (_) {
+        ref.invalidate(conversationDetailsProvider(widget.conversationId));
+        if (deleteConversation) {
+          context.pop();
+        } else {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text('Chat cleared')));
+        }
+      },
+      onFailure: (failure) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Action failed: ${failure.message}')),
+        );
+      },
+    );
   }
 
   Future<void> _startCall(String currentUserId) async {
@@ -284,6 +361,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         : conv?.otherParticipantId(currentUserId);
     final List<String> participantIds =
         conv?.participantIds ?? const <String>[];
+    final DateTime? clearedAt = conv?.clearedAtFor(currentUserId);
 
     final ChatWallpaper wallpaper =
         ref.watch(conversationWallpaperProvider(widget.conversationId)).value ??
@@ -375,16 +453,53 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                     'title': widget.title,
                   },
                 );
+              } else if (value == 'clear') {
+                _confirmClearOrDelete(
+                  currentUserId: currentUserId,
+                  deleteConversation: false,
+                );
+              } else if (value == 'delete') {
+                _confirmClearOrDelete(
+                  currentUserId: currentUserId,
+                  deleteConversation: true,
+                );
               }
             },
-            itemBuilder: (context) => const <PopupMenuEntry<String>>[
-              PopupMenuItem<String>(
+            itemBuilder: (context) => <PopupMenuEntry<String>>[
+              const PopupMenuItem<String>(
                 value: 'wallpaper',
                 child: Row(
                   children: <Widget>[
                     Icon(Icons.wallpaper_outlined, size: 20),
                     SizedBox(width: 12),
                     Text('Wallpaper'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem<String>(
+                value: 'clear',
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.cleaning_services_outlined, size: 20),
+                    SizedBox(width: 12),
+                    Text('Clear chat'),
+                  ],
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'delete',
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.delete_outline_rounded,
+                      size: 20,
+                      color: theme.colorScheme.error,
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      'Delete chat',
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
                   ],
                 ),
               ),
@@ -408,7 +523,13 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                   ),
                 ),
                 data: (messages) {
-                  if (messages.isEmpty) {
+                  final List<Message> visibleMessages = clearedAt == null
+                      ? messages
+                      : messages
+                            .where((m) => m.sentAt.isAfter(clearedAt))
+                            .toList();
+
+                  if (visibleMessages.isEmpty) {
                     return Center(
                       child: Container(
                         padding: const EdgeInsets.symmetric(
@@ -431,7 +552,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                     );
                   }
 
-                  final List<Message> reversedMessages = messages.reversed
+                  final List<Message> reversedMessages = visibleMessages
+                      .reversed
                       .toList();
                   return ListView.builder(
                     reverse: true,

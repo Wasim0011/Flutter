@@ -28,17 +28,80 @@ class FakeChatRepository implements ChatRepository {
     required String conversationId,
     required String userId,
   }) async => const Result.success(null);
+
+  @override
+  Future<Result<void>> deleteConversationForUser({
+    required String conversationId,
+    required String userId,
+  }) async {
+    final existing = _conversations[conversationId];
+    if (existing != null) {
+      _conversations[conversationId] = Conversation(
+        id: existing.id,
+        type: existing.type,
+        participantIds: existing.participantIds,
+        createdAt: existing.createdAt,
+        title: existing.title,
+        lastMessagePreview: existing.lastMessagePreview,
+        lastMessageAt: existing.lastMessageAt,
+        unreadCounts: <String, int>{...existing.unreadCounts, userId: 0},
+        hiddenFor: <String>{...existing.hiddenFor, userId}.toList(),
+        clearedAtByUser: <String, DateTime>{
+          ...existing.clearedAtByUser,
+          userId: DateTime.now(),
+        },
+      );
+      _emitConversations();
+    }
+    return const Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> clearConversationHistoryForUser({
+    required String conversationId,
+    required String userId,
+  }) async {
+    final existing = _conversations[conversationId];
+    if (existing != null) {
+      _conversations[conversationId] = Conversation(
+        id: existing.id,
+        type: existing.type,
+        participantIds: existing.participantIds,
+        createdAt: existing.createdAt,
+        title: existing.title,
+        lastMessagePreview: existing.lastMessagePreview,
+        lastMessageAt: existing.lastMessageAt,
+        unreadCounts: <String, int>{...existing.unreadCounts, userId: 0},
+        hiddenFor: existing.hiddenFor,
+        clearedAtByUser: <String, DateTime>{
+          ...existing.clearedAtByUser,
+          userId: DateTime.now(),
+        },
+      );
+      _emitConversations();
+    }
+    return const Result.success(null);
+  }
+
   @override
   Stream<List<Conversation>> watchConversations(String userId) {
     return Stream<List<Conversation>>.multi((controller) {
       controller.add(
         _conversations.values
-            .where((c) => c.participantIds.contains(userId))
+            .where(
+              (c) =>
+                  c.participantIds.contains(userId) && !c.isHiddenFor(userId),
+            )
             .toList(),
       );
       final sub = _conversationsController.stream.listen(
         (all) => controller.add(
-          all.where((c) => c.participantIds.contains(userId)).toList(),
+          all
+              .where(
+                (c) =>
+                    c.participantIds.contains(userId) && !c.isHiddenFor(userId),
+              )
+              .toList(),
         ),
       );
       controller.onCancel = sub.cancel;
@@ -146,6 +209,9 @@ class FakeChatRepository implements ChatRepository {
         title: existing.title,
         lastMessagePreview: text,
         lastMessageAt: message.sentAt,
+        unreadCounts: existing.unreadCounts,
+        hiddenFor: const <String>[],
+        clearedAtByUser: existing.clearedAtByUser,
       );
       _emitConversations();
     }

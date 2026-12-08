@@ -10,6 +10,8 @@ class Conversation {
     this.lastMessagePreview,
     this.lastMessageAt,
     this.unreadCounts = const <String, int>{},
+    this.hiddenFor = const <String>[],
+    this.clearedAtByUser = const <String, DateTime>{},
   });
 
   final String id;
@@ -23,10 +25,23 @@ class Conversation {
   /// Map of `userId -> unread message count` for each participant.
   final Map<String, int> unreadCounts;
 
+  /// Participant IDs who deleted this conversation from their chat list.
+  final List<String> hiddenFor;
+
+  /// Per-user cutoff timestamps (`userId -> clearedAt`). Messages sent at or
+  /// before this timestamp are hidden for that user.
+  final Map<String, DateTime> clearedAtByUser;
+
   bool get isGroup => type == ConversationType.group;
 
   /// Returns how many unread messages [userId] currently has in this chat.
   int unreadCountFor(String userId) => unreadCounts[userId] ?? 0;
+
+  /// Whether [userId] has deleted/hidden this conversation from their list.
+  bool isHiddenFor(String userId) => hiddenFor.contains(userId);
+
+  /// Optional timestamp before which messages are cleared for [userId].
+  DateTime? clearedAtFor(String userId) => clearedAtByUser[userId];
 
   /// For a direct conversation, returns the participant id that isn't
   /// [currentUserId].
@@ -46,7 +61,9 @@ class Conversation {
           other.title == title &&
           other.lastMessagePreview == lastMessagePreview &&
           other.lastMessageAt == lastMessageAt &&
-          _mapEquals(other.unreadCounts, unreadCounts));
+          _intMapEquals(other.unreadCounts, unreadCounts) &&
+          _listEquals(other.hiddenFor, hiddenFor) &&
+          _dateMapEquals(other.clearedAtByUser, clearedAtByUser));
 
   @override
   int get hashCode => Object.hash(
@@ -59,6 +76,10 @@ class Conversation {
     lastMessageAt,
     Object.hashAllUnordered(
       unreadCounts.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
+    Object.hashAll(hiddenFor),
+    Object.hashAllUnordered(
+      clearedAtByUser.entries.map((e) => Object.hash(e.key, e.value)),
     ),
   );
 
@@ -77,9 +98,17 @@ bool _listEquals(List<String> a, List<String> b) {
   return true;
 }
 
-bool _mapEquals(Map<String, int> a, Map<String, int> b) {
+bool _intMapEquals(Map<String, int> a, Map<String, int> b) {
   if (a.length != b.length) return false;
   for (final MapEntry<String, int> entry in a.entries) {
+    if (b[entry.key] != entry.value) return false;
+  }
+  return true;
+}
+
+bool _dateMapEquals(Map<String, DateTime> a, Map<String, DateTime> b) {
+  if (a.length != b.length) return false;
+  for (final MapEntry<String, DateTime> entry in a.entries) {
     if (b[entry.key] != entry.value) return false;
   }
   return true;

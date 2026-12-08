@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../../core/providers/notification_providers.dart';
 import '../../../../core/router/app_routes.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/chat_date_formatter.dart';
@@ -10,12 +12,48 @@ import '../../../auth/presentation/controllers/onboarding_controller.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../domain/entities/conversation.dart';
 import '../controllers/conversation_list_controller.dart';
+import '../providers/chat_providers.dart';
 
-class ConversationListPage extends ConsumerWidget {
+class ConversationListPage extends ConsumerStatefulWidget {
   const ConversationListPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ConversationListPage> createState() =>
+      _ConversationListPageState();
+}
+
+class _ConversationListPageState extends ConsumerState<ConversationListPage> {
+  String? _boundNotificationUserId;
+
+  void _ensurePushBound(String userId) {
+    if (_boundNotificationUserId == userId) return;
+    _boundNotificationUserId = userId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        ref
+            .read(pushNotificationServiceProvider)
+            .bindUser(
+              userId: userId,
+              activeConversationIdReader: () =>
+                  ref.read(activeConversationIdProvider),
+              onOpenConversation: (conversationId, title) {
+                if (!mounted) return;
+                context.push(
+                  AppRoutes.conversation,
+                  extra: <String, String>{
+                    'conversationId': conversationId,
+                    'title': title,
+                  },
+                );
+              },
+            ),
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final AsyncValue<AppUser?> authState = ref.watch(authStateChangesProvider);
     final String? userId = authState.value?.id;
@@ -23,6 +61,8 @@ class ConversationListPage extends ConsumerWidget {
     if (userId == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
+
+    _ensurePushBound(userId);
 
     final AsyncValue<List<Conversation>> conversations = ref.watch(
       conversationListProvider(userId),
@@ -123,6 +163,62 @@ class _ConversationTile extends ConsumerWidget {
   final Conversation conversation;
   final String currentUserId;
 
+  Future<void> _confirmDeleteChat(
+    BuildContext context,
+    WidgetRef ref,
+    String title,
+  ) async {
+    final ThemeData theme = Theme.of(context);
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text('Delete chat with $title?'),
+          content: const Text(
+            'Messages in this chat will be cleared from your device and removed from your chat list.',
+          ),
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: theme.colorScheme.error,
+                foregroundColor: theme.colorScheme.onError,
+              ),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Delete'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !context.mounted) return;
+
+    final result = await ref
+        .read(chatRepositoryProvider)
+        .deleteConversationForUser(
+          conversationId: conversation.id,
+          userId: currentUserId,
+        );
+
+    if (!context.mounted) return;
+    result.fold(
+      onSuccess: (_) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Deleted chat with $title')));
+      },
+      onFailure: (failure) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Couldn\'t delete chat: ${failure.message}')),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ThemeData theme = Theme.of(context);
@@ -217,6 +313,7 @@ class _ConversationTile extends ConsumerWidget {
                 ],
               ],
             ),
+      onLongPress: () => _confirmDeleteChat(context, ref, title),
       onTap: () {
         context.push(
           AppRoutes.conversation,

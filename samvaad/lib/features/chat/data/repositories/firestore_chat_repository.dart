@@ -1,7 +1,5 @@
 import 'dart:async';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
-
 import '../../../../core/error/failure.dart';
 import '../../../../core/error/result.dart';
 import '../../domain/entities/conversation.dart';
@@ -34,6 +32,7 @@ class FirestoreChatRepository implements ChatRepository {
         .map((snapshot) {
           final List<Conversation> list = snapshot.docs
               .map(_conversationFromDoc)
+              .where((conv) => !conv.isHiddenFor(userId))
               .toList();
           for (final Conversation conv in list) {
             if (conv.unreadCountFor(userId) > 0) {
@@ -73,7 +72,30 @@ class FirestoreChatRepository implements ChatRepository {
           .get();
 
       if (existing.docs.isNotEmpty) {
-        return Result.success(_conversationFromDoc(existing.docs.first));
+        final DocumentSnapshot<_JsonMap> doc = existing.docs.first;
+        final Conversation conv = _conversationFromDoc(doc);
+        if (conv.isHiddenFor(currentUserId)) {
+          await doc.reference.update(<String, Object?>{
+            'hiddenFor': FieldValue.arrayRemove(<String>[currentUserId]),
+          });
+          return Result.success(
+            Conversation(
+              id: conv.id,
+              type: conv.type,
+              participantIds: conv.participantIds,
+              createdAt: conv.createdAt,
+              title: conv.title,
+              lastMessagePreview: conv.lastMessagePreview,
+              lastMessageAt: conv.lastMessageAt,
+              unreadCounts: conv.unreadCounts,
+              hiddenFor: conv.hiddenFor
+                  .where((id) => id != currentUserId)
+                  .toList(),
+              clearedAtByUser: conv.clearedAtByUser,
+            ),
+          );
+        }
+        return Result.success(conv);
       }
 
       final DateTime now = DateTime.now();
@@ -90,6 +112,7 @@ class FirestoreChatRepository implements ChatRepository {
           'lastMessagePreview': null,
           'lastMessageAt': Timestamp.fromDate(now),
           'unreadCounts': initialUnread,
+          'hiddenFor': const <String>[],
         },
       );
 
@@ -132,6 +155,7 @@ class FirestoreChatRepository implements ChatRepository {
             'lastMessagePreview': null,
             'lastMessageAt': Timestamp.fromDate(now),
             'unreadCounts': initialUnread,
+            'hiddenFor': const <String>[],
           });
 
       return Result.success(
@@ -199,6 +223,8 @@ class FirestoreChatRepository implements ChatRepository {
       final Map<String, Object?> metadataUpdate = <String, Object?>{
         'lastMessagePreview': text,
         'lastMessageAt': Timestamp.fromDate(now),
+        // Re-surface the conversation for anyone who previously deleted it.
+        'hiddenFor': const <String>[],
       };
       for (final String uid in participants) {
         if (uid != senderId) {
@@ -275,6 +301,41 @@ class FirestoreChatRepository implements ChatRepository {
     }
   }
 
+  @override
+  Future<Result<void>> deleteConversationForUser({
+    required String conversationId,
+    required String userId,
+  }) async {
+    try {
+      final DateTime now = DateTime.now();
+      await _conversations.doc(conversationId).update(<String, Object?>{
+        'hiddenFor': FieldValue.arrayUnion(<String>[userId]),
+        'clearedAt.$userId': Timestamp.fromDate(now),
+        'unreadCounts.$userId': 0,
+      });
+      return const Result.success(null);
+    } catch (e) {
+      return Result.failure(Failure.unexpected(e.toString()));
+    }
+  }
+
+  @override
+  Future<Result<void>> clearConversationHistoryForUser({
+    required String conversationId,
+    required String userId,
+  }) async {
+    try {
+      final DateTime now = DateTime.now();
+      await _conversations.doc(conversationId).update(<String, Object?>{
+        'clearedAt.$userId': Timestamp.fromDate(now),
+        'unreadCounts.$userId': 0,
+      });
+      return const Result.success(null);
+    } catch (e) {
+      return Result.failure(Failure.unexpected(e.toString()));
+    }
+  }
+
   Future<void> _markRecentMessagesDelivered({
     required String conversationId,
     required String userId,
@@ -329,6 +390,17 @@ class FirestoreChatRepository implements ChatRepository {
       }
     }
 
+    final Map<String, DateTime> parsedClearedAt = <String, DateTime>{};
+    final Object? rawCleared = data['clearedAt'];
+    if (rawCleared is Map) {
+      for (final MapEntry<Object?, Object?> entry in rawCleared.entries) {
+        if (entry.key is String && entry.value is Timestamp) {
+          parsedClearedAt[entry.key! as String] = (entry.value! as Timestamp)
+              .toDate();
+        }
+      }
+    }
+
     return Conversation(
       id: doc.id,
       type: ConversationType.values.firstWhere((t) => t.name == data['type']),
@@ -338,6 +410,10 @@ class FirestoreChatRepository implements ChatRepository {
       lastMessagePreview: data['lastMessagePreview'] as String?,
       lastMessageAt: (data['lastMessageAt'] as Timestamp?)?.toDate(),
       unreadCounts: parsedUnread,
+      hiddenFor: List<String>.from(
+        data['hiddenFor'] as List? ?? const <String>[],
+      ),
+      clearedAtByUser: parsedClearedAt,
     );
   }
 
