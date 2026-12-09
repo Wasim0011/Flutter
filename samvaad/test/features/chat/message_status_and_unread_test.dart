@@ -72,6 +72,9 @@ class _FakeReceiptChatRepository implements ChatRepository {
     required String conversationId,
     required String senderId,
     required String text,
+    String? replyToMessageId,
+    String? replyToSenderId,
+    String? replyToText,
   }) async => const Result.success(null);
 
   @override
@@ -93,6 +96,28 @@ class _FakeReceiptChatRepository implements ChatRepository {
   Future<Result<void>> clearConversationHistoryForUser({
     required String conversationId,
     required String userId,
+  }) async => const Result.success(null);
+
+  @override
+  Future<Result<void>> toggleReaction({
+    required String conversationId,
+    required String messageId,
+    required String userId,
+    required String emoji,
+  }) async => const Result.success(null);
+
+  @override
+  Future<Result<void>> deleteMessageForUser({
+    required String conversationId,
+    required String messageId,
+    required String userId,
+  }) async => const Result.success(null);
+
+  @override
+  Future<Result<void>> deleteMessageForEveryone({
+    required String conversationId,
+    required String messageId,
+    required String senderId,
   }) async => const Result.success(null);
 }
 

@@ -33,7 +33,7 @@ service cloud.firestore {
       allow delete: if false;
 
       // Messages: Conversation participants can read, send their own messages,
-      // and update delivery/read receipt arrays.
+      // update receipts/reactions/per-user deletion, or delete their own messages for everyone.
       match /messages/{messageId} {
         allow read: if isSignedIn()
           && request.auth.uid in get(
@@ -50,8 +50,16 @@ service cloud.firestore {
           && request.auth.uid in get(
             /databases/$(database)/documents/conversations/$(conversationId)
           ).data.participantIds
-          && request.resource.data.diff(resource.data)
-            .affectedKeys().hasOnly(['deliveredTo', 'readBy']);
+          && (
+            request.resource.data.diff(resource.data)
+              .affectedKeys().hasOnly(['deliveredTo', 'readBy', 'reactions', 'deletedFor'])
+            || (
+              resource.data.senderId == request.auth.uid
+              && request.resource.data.diff(resource.data)
+                .affectedKeys().hasOnly(['deletedForEveryone', 'text', 'reactions'])
+              && request.resource.data.deletedForEveryone == true
+            )
+          );
 
         allow delete: if false;
       }

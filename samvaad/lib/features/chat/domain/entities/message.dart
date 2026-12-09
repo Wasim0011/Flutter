@@ -21,6 +21,12 @@ class Message {
     this.type = MessageType.text,
     this.deliveredTo = const <String>[],
     this.readBy = const <String>[],
+    this.replyToMessageId,
+    this.replyToSenderId,
+    this.replyToText,
+    this.reactions = const <String, String>{},
+    this.deletedFor = const <String>[],
+    this.deletedForEveryone = false,
   });
 
   final String id;
@@ -35,6 +41,37 @@ class Message {
 
   /// User IDs of recipients who have opened and read this message.
   final List<String> readBy;
+
+  /// Optional metadata when this message quotes an earlier message.
+  final String? replyToMessageId;
+  final String? replyToSenderId;
+  final String? replyToText;
+
+  /// Map of `userId -> emoji` reactions on this message.
+  final Map<String, String> reactions;
+
+  /// User IDs who deleted this individual message from their own view.
+  final List<String> deletedFor;
+
+  /// Whether the sender deleted this message for all participants.
+  final bool deletedForEveryone;
+
+  bool get hasReply =>
+      replyToMessageId != null &&
+      replyToText != null &&
+      replyToText!.trim().isNotEmpty;
+
+  bool isDeletedFor(String userId) => deletedFor.contains(userId);
+
+  /// Aggregates [reactions] into `emoji -> count` preserving insertion order.
+  Map<String, int> get reactionCounts {
+    final Map<String, int> counts = <String, int>{};
+    for (final String emoji in reactions.values) {
+      if (emoji.isEmpty) continue;
+      counts[emoji] = (counts[emoji] ?? 0) + 1;
+    }
+    return counts;
+  }
 
   /// Computes the aggregate delivery status across all recipients in
   /// [participantIds] (excluding [senderId]).
@@ -67,7 +104,13 @@ class Message {
           other.sentAt == sentAt &&
           other.type == type &&
           _listEquals(other.deliveredTo, deliveredTo) &&
-          _listEquals(other.readBy, readBy));
+          _listEquals(other.readBy, readBy) &&
+          other.replyToMessageId == replyToMessageId &&
+          other.replyToSenderId == replyToSenderId &&
+          other.replyToText == replyToText &&
+          _stringMapEquals(other.reactions, reactions) &&
+          _listEquals(other.deletedFor, deletedFor) &&
+          other.deletedForEveryone == deletedForEveryone);
 
   @override
   int get hashCode => Object.hash(
@@ -79,6 +122,14 @@ class Message {
     type,
     Object.hashAll(deliveredTo),
     Object.hashAll(readBy),
+    replyToMessageId,
+    replyToSenderId,
+    replyToText,
+    Object.hashAllUnordered(
+      reactions.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
+    Object.hashAll(deletedFor),
+    deletedForEveryone,
   );
 
   @override
@@ -92,6 +143,14 @@ bool _listEquals(List<String> a, List<String> b) {
   if (a.length != b.length) return false;
   for (int i = 0; i < a.length; i++) {
     if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+bool _stringMapEquals(Map<String, String> a, Map<String, String> b) {
+  if (a.length != b.length) return false;
+  for (final MapEntry<String, String> entry in a.entries) {
+    if (b[entry.key] != entry.value) return false;
   }
   return true;
 }

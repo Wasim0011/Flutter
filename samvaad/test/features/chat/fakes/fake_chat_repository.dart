@@ -20,7 +20,9 @@ class FakeChatRepository implements ChatRepository {
       _conversationsController.add(_conversations.values.toList());
 
   void _emitMessages(String conversationId) {
-    _messageControllers[conversationId]?.add(_messages[conversationId] ?? []);
+    _messageControllers[conversationId]?.add(
+      List<Message>.of(_messages[conversationId] ?? const <Message>[]),
+    );
   }
 
   @override
@@ -84,6 +86,102 @@ class FakeChatRepository implements ChatRepository {
   }
 
   @override
+  Future<Result<void>> toggleReaction({
+    required String conversationId,
+    required String messageId,
+    required String userId,
+    required String emoji,
+  }) async {
+    final list = _messages[conversationId];
+    if (list == null) return const Result.success(null);
+    final idx = list.indexWhere((m) => m.id == messageId);
+    if (idx == -1) return const Result.success(null);
+    final msg = list[idx];
+    final nextReactions = <String, String>{...msg.reactions};
+    if (nextReactions[userId] == emoji) {
+      nextReactions.remove(userId);
+    } else {
+      nextReactions[userId] = emoji;
+    }
+    list[idx] = Message(
+      id: msg.id,
+      conversationId: msg.conversationId,
+      senderId: msg.senderId,
+      text: msg.text,
+      sentAt: msg.sentAt,
+      type: msg.type,
+      deliveredTo: msg.deliveredTo,
+      readBy: msg.readBy,
+      replyToMessageId: msg.replyToMessageId,
+      replyToSenderId: msg.replyToSenderId,
+      replyToText: msg.replyToText,
+      reactions: nextReactions,
+      deletedFor: msg.deletedFor,
+      deletedForEveryone: msg.deletedForEveryone,
+    );
+    _emitMessages(conversationId);
+    return const Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> deleteMessageForUser({
+    required String conversationId,
+    required String messageId,
+    required String userId,
+  }) async {
+    final list = _messages[conversationId];
+    if (list == null) return const Result.success(null);
+    final idx = list.indexWhere((m) => m.id == messageId);
+    if (idx == -1) return const Result.success(null);
+    final msg = list[idx];
+    list[idx] = Message(
+      id: msg.id,
+      conversationId: msg.conversationId,
+      senderId: msg.senderId,
+      text: msg.text,
+      sentAt: msg.sentAt,
+      type: msg.type,
+      deliveredTo: msg.deliveredTo,
+      readBy: msg.readBy,
+      replyToMessageId: msg.replyToMessageId,
+      replyToSenderId: msg.replyToSenderId,
+      replyToText: msg.replyToText,
+      reactions: msg.reactions,
+      deletedFor: <String>{...msg.deletedFor, userId}.toList(),
+      deletedForEveryone: msg.deletedForEveryone,
+    );
+    _emitMessages(conversationId);
+    return const Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> deleteMessageForEveryone({
+    required String conversationId,
+    required String messageId,
+    required String senderId,
+  }) async {
+    final list = _messages[conversationId];
+    if (list == null) return const Result.success(null);
+    final idx = list.indexWhere((m) => m.id == messageId);
+    if (idx == -1) return const Result.success(null);
+    final msg = list[idx];
+    list[idx] = Message(
+      id: msg.id,
+      conversationId: msg.conversationId,
+      senderId: msg.senderId,
+      text: '',
+      sentAt: msg.sentAt,
+      type: msg.type,
+      deliveredTo: msg.deliveredTo,
+      readBy: msg.readBy,
+      deletedFor: msg.deletedFor,
+      deletedForEveryone: true,
+    );
+    _emitMessages(conversationId);
+    return const Result.success(null);
+  }
+
+  @override
   Stream<List<Conversation>> watchConversations(String userId) {
     return Stream<List<Conversation>>.multi((controller) {
       controller.add(
@@ -120,7 +218,9 @@ class FakeChatRepository implements ChatRepository {
       () => StreamController<List<Message>>.broadcast(),
     );
     return Stream<List<Message>>.multi((multiController) {
-      multiController.add(_messages[conversationId] ?? []);
+      multiController.add(
+        List<Message>.of(_messages[conversationId] ?? const <Message>[]),
+      );
       final sub = controller.stream.listen(multiController.add);
       multiController.onCancel = sub.cancel;
     });
@@ -188,6 +288,9 @@ class FakeChatRepository implements ChatRepository {
     required String conversationId,
     required String senderId,
     required String text,
+    String? replyToMessageId,
+    String? replyToSenderId,
+    String? replyToText,
   }) async {
     final message = Message(
       id: _nextId(),
@@ -195,6 +298,9 @@ class FakeChatRepository implements ChatRepository {
       senderId: senderId,
       text: text,
       sentAt: DateTime.now(),
+      replyToMessageId: replyToMessageId,
+      replyToSenderId: replyToSenderId,
+      replyToText: replyToText,
     );
     _messages.putIfAbsent(conversationId, () => []).add(message);
     _emitMessages(conversationId);

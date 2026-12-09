@@ -28,11 +28,15 @@ abstract interface class ChatRepository {
   /// Fetches a single conversation by id.
   Future<Result<Conversation>> getConversationById(String conversationId);
 
-  /// Sends a text message into [conversationId].
+  /// Sends a text message into [conversationId], optionally quoting an
+  /// earlier message.
   Future<Result<void>> sendMessage({
     required String conversationId,
     required String senderId,
     required String text,
+    String? replyToMessageId,
+    String? replyToSenderId,
+    String? replyToText,
   });
 
   /// Marks unread messages in [conversationId] as delivered and read by
@@ -43,7 +47,7 @@ abstract interface class ChatRepository {
   });
 
   /// Clears message history up to now for [userId] and hides [conversationId]
-  /// from [userId]'s chat list (WhatsApp-style per-user chat deletion).
+  /// from [userId]'s chat list.
   Future<Result<void>> deleteConversationForUser({
     required String conversationId,
     required String userId,
@@ -54,5 +58,28 @@ abstract interface class ChatRepository {
   Future<Result<void>> clearConversationHistoryForUser({
     required String conversationId,
     required String userId,
+  });
+
+  /// Toggles [emoji] reaction by [userId] on [messageId].
+  Future<Result<void>> toggleReaction({
+    required String conversationId,
+    required String messageId,
+    required String userId,
+    required String emoji,
+  });
+
+  /// Hides a single message [messageId] for [userId] ("Delete for me").
+  Future<Result<void>> deleteMessageForUser({
+    required String conversationId,
+    required String messageId,
+    required String userId,
+  });
+
+  /// Marks a single message sent by [senderId] as deleted for all
+  /// participants ("Delete for everyone").
+  Future<Result<void>> deleteMessageForEveryone({
+    required String conversationId,
+    required String messageId,
+    required String senderId,
   });
 }

@@ -197,6 +197,9 @@ class FirestoreChatRepository implements ChatRepository {
     required String conversationId,
     required String senderId,
     required String text,
+    String? replyToMessageId,
+    String? replyToSenderId,
+    String? replyToText,
   }) async {
     try {
       final DateTime now = DateTime.now();
@@ -211,19 +214,28 @@ class FirestoreChatRepository implements ChatRepository {
             )
           : const <String>[];
 
-      await conversationRef.collection('messages').add(<String, dynamic>{
+      final _JsonMap messagePayload = <String, dynamic>{
         'senderId': senderId,
         'text': text,
         'sentAt': Timestamp.fromDate(now),
         'type': MessageType.text.name,
         'deliveredTo': const <String>[],
         'readBy': const <String>[],
-      });
+        'reactions': const <String, String>{},
+        'deletedFor': const <String>[],
+        'deletedForEveryone': false,
+      };
+      if (replyToMessageId != null && replyToText != null) {
+        messagePayload['replyToMessageId'] = replyToMessageId;
+        messagePayload['replyToSenderId'] = replyToSenderId;
+        messagePayload['replyToText'] = replyToText;
+      }
+
+      await conversationRef.collection('messages').add(messagePayload);
 
       final Map<String, Object?> metadataUpdate = <String, Object?>{
         'lastMessagePreview': text,
         'lastMessageAt': Timestamp.fromDate(now),
-        // Re-surface the conversation for anyone who previously deleted it.
         'hiddenFor': const <String>[],
       };
       for (final String uid in participants) {
@@ -336,6 +348,100 @@ class FirestoreChatRepository implements ChatRepository {
     }
   }
 
+  @override
+  Future<Result<void>> toggleReaction({
+    required String conversationId,
+    required String messageId,
+    required String userId,
+    required String emoji,
+  }) async {
+    try {
+      final DocumentReference<_JsonMap> messageRef = _conversations
+          .doc(conversationId)
+          .collection('messages')
+          .doc(messageId);
+      final DocumentSnapshot<_JsonMap> snap = await messageRef.get();
+      if (!snap.exists) {
+        return const Result.failure(Failure.unexpected('Message not found.'));
+      }
+
+      final Object? rawReactions = snap.data()?['reactions'];
+      String? existingEmoji;
+      if (rawReactions is Map) {
+        final Object? val = rawReactions[userId];
+        if (val is String) existingEmoji = val;
+      }
+
+      if (existingEmoji == emoji) {
+        await messageRef.update(<String, Object?>{
+          'reactions.$userId': FieldValue.delete(),
+        });
+      } else {
+        await messageRef.update(<String, Object?>{'reactions.$userId': emoji});
+      }
+
+      return const Result.success(null);
+    } catch (e) {
+      return Result.failure(Failure.unexpected(e.toString()));
+    }
+  }
+
+  @override
+  Future<Result<void>> deleteMessageForUser({
+    required String conversationId,
+    required String messageId,
+    required String userId,
+  }) async {
+    try {
+      await _conversations
+          .doc(conversationId)
+          .collection('messages')
+          .doc(messageId)
+          .update(<String, Object?>{
+            'deletedFor': FieldValue.arrayUnion(<String>[userId]),
+          });
+      return const Result.success(null);
+    } catch (e) {
+      return Result.failure(Failure.unexpected(e.toString()));
+    }
+  }
+
+  @override
+  Future<Result<void>> deleteMessageForEveryone({
+    required String conversationId,
+    required String messageId,
+    required String senderId,
+  }) async {
+    try {
+      final DocumentReference<_JsonMap> conversationRef = _conversations.doc(
+        conversationId,
+      );
+      await conversationRef.collection('messages').doc(messageId).update(
+        <String, Object?>{
+          'deletedForEveryone': true,
+          'text': '',
+          'reactions': const <String, String>{},
+        },
+      );
+
+      // If this was the latest message, update the conversation list preview.
+      final QuerySnapshot<_JsonMap> latestSnap = await conversationRef
+          .collection('messages')
+          .orderBy('sentAt', descending: true)
+          .limit(1)
+          .get();
+      if (latestSnap.docs.isNotEmpty && latestSnap.docs.first.id == messageId) {
+        await conversationRef.update(<String, Object?>{
+          'lastMessagePreview': 'This message was deleted',
+        });
+      }
+
+      return const Result.success(null);
+    } catch (e) {
+      return Result.failure(Failure.unexpected(e.toString()));
+    }
+  }
+
   Future<void> _markRecentMessagesDelivered({
     required String conversationId,
     required String userId,
@@ -419,6 +525,16 @@ class FirestoreChatRepository implements ChatRepository {
 
   Message _messageFromDoc(QueryDocumentSnapshot<_JsonMap> doc) {
     final _JsonMap data = doc.data();
+    final Map<String, String> parsedReactions = <String, String>{};
+    final Object? rawReactions = data['reactions'];
+    if (rawReactions is Map) {
+      for (final MapEntry<Object?, Object?> entry in rawReactions.entries) {
+        if (entry.key is String && entry.value is String) {
+          parsedReactions[entry.key! as String] = entry.value! as String;
+        }
+      }
+    }
+
     return Message(
       id: doc.id,
       conversationId: doc.reference.parent.parent!.id,
@@ -430,6 +546,14 @@ class FirestoreChatRepository implements ChatRepository {
         data['deliveredTo'] as List? ?? const <String>[],
       ),
       readBy: List<String>.from(data['readBy'] as List? ?? const <String>[]),
+      replyToMessageId: data['replyToMessageId'] as String?,
+      replyToSenderId: data['replyToSenderId'] as String?,
+      replyToText: data['replyToText'] as String?,
+      reactions: parsedReactions,
+      deletedFor: List<String>.from(
+        data['deletedFor'] as List? ?? const <String>[],
+      ),
+      deletedForEveryone: (data['deletedForEveryone'] as bool?) ?? false,
     );
   }
 }

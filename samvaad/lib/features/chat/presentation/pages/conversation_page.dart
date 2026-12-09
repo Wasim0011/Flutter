@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/providers/notification_providers.dart';
@@ -20,6 +21,7 @@ import '../providers/chat_providers.dart';
 import '../providers/wallpaper_providers.dart';
 import '../widgets/chat_display_style.dart';
 import '../widgets/chat_wallpaper_background.dart';
+import '../widgets/message_action_sheet.dart';
 import '../widgets/message_status_icon.dart';
 
 final conversationDetailsProvider = FutureProvider.autoDispose
@@ -46,10 +48,14 @@ class ConversationPage extends ConsumerStatefulWidget {
 }
 
 class _ConversationPageState extends ConsumerState<ConversationPage> {
-  final _textController = TextEditingController();
+  final TextEditingController _textController = TextEditingController();
+  final FocusNode _inputFocusNode = FocusNode();
   Timer? _midnightTimer;
   String? _lastReadSyncSignature;
   late final ActiveConversationNotifier _activeConversationNotifier;
+
+  Message? _replyingTo;
+  bool _isSending = false;
 
   @override
   void initState() {
@@ -101,20 +107,125 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     _activeConversationNotifier.setActive(null);
     _midnightTimer?.cancel();
     _textController.dispose();
+    _inputFocusNode.dispose();
     super.dispose();
   }
 
-  void _send(String currentUserId) {
-    final String text = _textController.text;
-    if (text.trim().isEmpty) return;
-    ref
-        .read(sendMessageControllerProvider.notifier)
-        .send(
+  void _startReply(Message message) {
+    if (message.deletedForEveryone) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _replyingTo = message;
+    });
+    _inputFocusNode.requestFocus();
+  }
+
+  Future<void> _send(String currentUserId) async {
+    final String text = _textController.text.trim();
+    if (text.isEmpty || _isSending) return;
+
+    final Message? replyTarget = _replyingTo;
+    _textController.clear();
+    setState(() {
+      _replyingTo = null;
+      _isSending = true;
+    });
+
+    final result = await ref
+        .read(chatRepositoryProvider)
+        .sendMessage(
           conversationId: widget.conversationId,
           senderId: currentUserId,
           text: text,
+          replyToMessageId: replyTarget?.id,
+          replyToSenderId: replyTarget?.senderId,
+          replyToText: replyTarget?.text,
         );
-    _textController.clear();
+
+    if (!mounted) return;
+    setState(() {
+      _isSending = false;
+    });
+
+    result.fold(
+      onSuccess: (_) {},
+      onFailure: (failure) {
+        if (_textController.text.isEmpty) {
+          _textController.text = text;
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Couldn\'t send: ${failure.message}')),
+        );
+      },
+    );
+  }
+
+  Future<void> _toggleReaction({
+    required Message message,
+    required String currentUserId,
+    required String emoji,
+  }) async {
+    final result = await ref
+        .read(chatRepositoryProvider)
+        .toggleReaction(
+          conversationId: widget.conversationId,
+          messageId: message.id,
+          userId: currentUserId,
+          emoji: emoji,
+        );
+    if (!mounted) return;
+    result.fold(
+      onSuccess: (_) {},
+      onFailure: (failure) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Couldn\'t react: ${failure.message}')),
+        );
+      },
+    );
+  }
+
+  Future<void> _deleteMessageForMe({
+    required Message message,
+    required String currentUserId,
+  }) async {
+    final result = await ref
+        .read(chatRepositoryProvider)
+        .deleteMessageForUser(
+          conversationId: widget.conversationId,
+          messageId: message.id,
+          userId: currentUserId,
+        );
+    if (!mounted) return;
+    result.fold(
+      onSuccess: (_) {},
+      onFailure: (failure) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Couldn\'t delete: ${failure.message}')),
+        );
+      },
+    );
+  }
+
+  Future<void> _deleteMessageForEveryone({
+    required Message message,
+    required String currentUserId,
+  }) async {
+    final result = await ref
+        .read(chatRepositoryProvider)
+        .deleteMessageForEveryone(
+          conversationId: widget.conversationId,
+          messageId: message.id,
+          senderId: currentUserId,
+        );
+    if (!mounted) return;
+    result.fold(
+      onSuccess: (_) {},
+      onFailure: (failure) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Couldn\'t delete: ${failure.message}')),
+        );
+      },
+    );
   }
 
   Future<void> _confirmClearOrDelete({
@@ -277,7 +388,6 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                         displayName: widget.title,
                         isGroup: isGroup,
                         radius: 48,
-                        showBorder: true,
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -335,6 +445,12 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     );
   }
 
+  String _senderLabelFor(String? senderId, String currentUserId) {
+    if (senderId == null) return 'Message';
+    if (senderId == currentUserId) return 'You';
+    return widget.title;
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
@@ -370,7 +486,6 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     final AsyncValue<List<Message>> messagesAsync = ref.watch(
       messageThreadProvider(widget.conversationId),
     );
-    final SendMessageState sendState = ref.watch(sendMessageControllerProvider);
 
     final List<Message>? currentMessages = messagesAsync.value;
     if (currentMessages != null && currentMessages.isNotEmpty) {
@@ -385,17 +500,6 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         });
       }
     }
-
-    ref.listen<SendMessageState>(sendMessageControllerProvider, (
-      previous,
-      next,
-    ) {
-      if (next is SendMessageFailed && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Couldn\'t send: ${next.message}')),
-        );
-      }
-    });
 
     final DateTime now = DateTime.now();
 
@@ -523,11 +627,12 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                   ),
                 ),
                 data: (messages) {
-                  final List<Message> visibleMessages = clearedAt == null
-                      ? messages
-                      : messages
-                            .where((m) => m.sentAt.isAfter(clearedAt))
-                            .toList();
+                  final List<Message> visibleMessages = messages
+                      .where((m) => !m.isDeletedFor(currentUserId))
+                      .where(
+                        (m) => clearedAt == null || m.sentAt.isAfter(clearedAt),
+                      )
+                      .toList();
 
                   if (visibleMessages.isEmpty) {
                     return Center(
@@ -574,12 +679,45 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                             reversedMessages[index + 1].sentAt,
                           );
 
-                      final Widget bubble = _MessageBubble(
-                        message: message,
-                        isMine: isMine,
-                        style: style,
-                        use24HourFormat: use24HourFormat,
-                        participantIds: participantIds,
+                      final Widget bubble = _SwipeableMessageTile(
+                        canReply: !message.deletedForEveryone,
+                        onSwipeReply: () => _startReply(message),
+                        child: _MessageBubble(
+                          message: message,
+                          isMine: isMine,
+                          style: style,
+                          use24HourFormat: use24HourFormat,
+                          participantIds: participantIds,
+                          replySenderLabel: _senderLabelFor(
+                            message.replyToSenderId,
+                            currentUserId,
+                          ),
+                          onLongPress: () => showMessageActionSheet(
+                            context: context,
+                            message: message,
+                            currentUserId: currentUserId,
+                            onReact: (emoji) => _toggleReaction(
+                              message: message,
+                              currentUserId: currentUserId,
+                              emoji: emoji,
+                            ),
+                            onReply: () => _startReply(message),
+                            onDeleteForMe: () => _deleteMessageForMe(
+                              message: message,
+                              currentUserId: currentUserId,
+                            ),
+                            onDeleteForEveryone: () =>
+                                _deleteMessageForEveryone(
+                                  message: message,
+                                  currentUserId: currentUserId,
+                                ),
+                          ),
+                          onTapReactionChip: (emoji) => _toggleReaction(
+                            message: message,
+                            currentUserId: currentUserId,
+                            emoji: emoji,
+                          ),
+                        ),
                       );
 
                       final Widget messageWidget =
@@ -612,49 +750,64 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
-                child: Row(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    Expanded(
-                      child: TextField(
-                        controller: _textController,
-                        minLines: 1,
-                        maxLines: 4,
-                        textCapitalization: TextCapitalization.sentences,
-                        decoration: InputDecoration(
-                          hintText: 'Message',
-                          filled: true,
-                          fillColor: theme.colorScheme.surface.withValues(
-                            alpha: 0.94,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(24),
-                            borderSide: BorderSide(
-                              color: theme.colorScheme.outlineVariant
-                                  .withValues(alpha: 0.35),
+                    if (_replyingTo != null)
+                      _ReplyComposerBanner(
+                        senderLabel: _senderLabelFor(
+                          _replyingTo!.senderId,
+                          currentUserId,
+                        ),
+                        quotedText: _replyingTo!.text,
+                        onCancel: () => setState(() => _replyingTo = null),
+                      ),
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: TextField(
+                            controller: _textController,
+                            focusNode: _inputFocusNode,
+                            minLines: 1,
+                            maxLines: 4,
+                            textCapitalization: TextCapitalization.sentences,
+                            decoration: InputDecoration(
+                              hintText: 'Message',
+                              filled: true,
+                              fillColor: theme.colorScheme.surface.withValues(
+                                alpha: 0.94,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(24),
+                                borderSide: BorderSide(
+                                  color: theme.colorScheme.outlineVariant
+                                      .withValues(alpha: 0.35),
+                                ),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(24),
+                                borderSide: BorderSide(
+                                  color: theme.colorScheme.outlineVariant
+                                      .withValues(alpha: 0.35),
+                                ),
+                              ),
                             ),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(24),
-                            borderSide: BorderSide(
-                              color: theme.colorScheme.outlineVariant
-                                  .withValues(alpha: 0.35),
-                            ),
+                            onSubmitted: (_) => _send(currentUserId),
                           ),
                         ),
-                        onSubmitted: (_) => _send(currentUserId),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Semantics(
-                      button: true,
-                      label: 'Send message',
-                      enabled: sendState is! SendMessageSending,
-                      child: IconButton.filled(
-                        onPressed: sendState is SendMessageSending
-                            ? null
-                            : () => _send(currentUserId),
-                        icon: const Icon(Icons.send),
-                      ),
+                        const SizedBox(width: 8),
+                        Semantics(
+                          button: true,
+                          label: 'Send message',
+                          enabled: !_isSending,
+                          child: IconButton.filled(
+                            onPressed: _isSending
+                                ? null
+                                : () => _send(currentUserId),
+                            icon: const Icon(Icons.send),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -662,6 +815,161 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _ReplyComposerBanner extends StatelessWidget {
+  const _ReplyComposerBanner({
+    required this.senderLabel,
+    required this.quotedText,
+    required this.onCancel,
+  });
+
+  final String senderLabel;
+  final String quotedText;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface.withValues(alpha: 0.96),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
+        ),
+      ),
+      child: Row(
+        children: <Widget>[
+          Container(
+            width: 4,
+            height: 36,
+            decoration: BoxDecoration(
+              color: theme.colorScheme.primary,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Text(
+                  senderLabel,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: theme.colorScheme.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  quotedText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.close_rounded, size: 18),
+            tooltip: 'Cancel reply',
+            visualDensity: VisualDensity.compact,
+            onPressed: onCancel,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SwipeableMessageTile extends StatefulWidget {
+  const _SwipeableMessageTile({
+    required this.canReply,
+    required this.onSwipeReply,
+    required this.child,
+  });
+
+  final bool canReply;
+  final VoidCallback onSwipeReply;
+  final Widget child;
+
+  @override
+  State<_SwipeableMessageTile> createState() => _SwipeableMessageTileState();
+}
+
+class _SwipeableMessageTileState extends State<_SwipeableMessageTile> {
+  double _dragOffset = 0;
+  bool _triggered = false;
+  static const double _triggerThreshold = 54;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.canReply) return widget.child;
+
+    final ThemeData theme = Theme.of(context);
+    final double progress = (_dragOffset / _triggerThreshold).clamp(0.0, 1.0);
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragUpdate: (details) {
+        if (details.delta.dx > 0 || _dragOffset > 0) {
+          setState(() {
+            _dragOffset = (_dragOffset + details.delta.dx).clamp(0.0, 74.0);
+          });
+          if (_dragOffset >= _triggerThreshold && !_triggered) {
+            _triggered = true;
+            HapticFeedback.mediumImpact();
+          }
+        }
+      },
+      onHorizontalDragEnd: (_) {
+        if (_triggered) {
+          widget.onSwipeReply();
+        }
+        setState(() {
+          _dragOffset = 0;
+          _triggered = false;
+        });
+      },
+      onHorizontalDragCancel: () {
+        setState(() {
+          _dragOffset = 0;
+          _triggered = false;
+        });
+      },
+      child: Stack(
+        alignment: Alignment.centerLeft,
+        children: <Widget>[
+          if (_dragOffset > 4)
+            Opacity(
+              opacity: progress,
+              child: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surface.withValues(alpha: 0.9),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.reply_rounded,
+                  size: 18,
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+            ),
+          Transform.translate(
+            offset: Offset(_dragOffset, 0),
+            child: widget.child,
+          ),
+        ],
       ),
     );
   }
@@ -705,6 +1013,9 @@ class _MessageBubble extends StatelessWidget {
     required this.style,
     required this.use24HourFormat,
     required this.participantIds,
+    required this.replySenderLabel,
+    required this.onLongPress,
+    required this.onTapReactionChip,
   });
 
   final Message message;
@@ -712,6 +1023,9 @@ class _MessageBubble extends StatelessWidget {
   final ChatDisplayStyle style;
   final bool use24HourFormat;
   final List<String> participantIds;
+  final String replySenderLabel;
+  final VoidCallback onLongPress;
+  final ValueChanged<String> onTapReactionChip;
 
   @override
   Widget build(BuildContext context) {
@@ -726,73 +1040,201 @@ class _MessageBubble extends StatelessWidget {
         ? theme.colorScheme.onPrimaryContainer.withValues(alpha: 0.72)
         : theme.colorScheme.onSurfaceVariant;
 
+    final bool isDeleted = message.deletedForEveryone;
+    final Map<String, int> reactionCounts = isDeleted
+        ? const <String, int>{}
+        : message.reactionCounts;
+
     return Align(
       alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.78,
+      child: Padding(
+        padding: EdgeInsets.only(
+          top: 4,
+          bottom: reactionCounts.isNotEmpty ? 12 : 4,
         ),
-        decoration: BoxDecoration(
-          color: bubbleColor,
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(16),
-            topRight: const Radius.circular(16),
-            bottomLeft: Radius.circular(isMine ? 16 : 4),
-            bottomRight: Radius.circular(isMine ? 4 : 16),
-          ),
-          border: Border.all(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.22),
-          ),
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.06),
-              blurRadius: 3,
-              offset: const Offset(0, 1),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(
-              message.text,
-              style: theme.textTheme.bodyLarge?.copyWith(
-                color: textColor,
-                fontSize:
-                    (theme.textTheme.bodyLarge?.fontSize ?? 17) *
-                    style.fontScale,
-              ),
-            ),
-            if (style.showTimestamps || isMine) ...<Widget>[
-              const SizedBox(height: 4),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  if (style.showTimestamps)
-                    Text(
-                      ChatDateFormatter.formatMessageTime(
-                        message.sentAt,
-                        use24HourFormat: use24HourFormat,
-                      ),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        fontSize: 11,
-                        color: timestampColor,
-                      ),
+        child: GestureDetector(
+          onLongPress: onLongPress,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: <Widget>[
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
+                constraints: BoxConstraints(
+                  maxWidth: MediaQuery.of(context).size.width * 0.78,
+                ),
+                decoration: BoxDecoration(
+                  color: bubbleColor,
+                  borderRadius: BorderRadius.only(
+                    topLeft: const Radius.circular(16),
+                    topRight: const Radius.circular(16),
+                    bottomLeft: Radius.circular(isMine ? 16 : 4),
+                    bottomRight: Radius.circular(isMine ? 4 : 16),
+                  ),
+                  border: Border.all(
+                    color: theme.colorScheme.outlineVariant.withValues(
+                      alpha: 0.22,
                     ),
-                  if (isMine) ...<Widget>[
-                    const SizedBox(width: 4),
-                    MessageStatusIcon(
-                      status: message.statusFor(participantIds: participantIds),
-                      defaultColor: timestampColor,
+                  ),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.06),
+                      blurRadius: 3,
+                      offset: const Offset(0, 1),
                     ),
                   ],
-                ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    if (!isDeleted && message.hasReply)
+                      Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border(
+                            left: BorderSide(
+                              color: theme.colorScheme.primary,
+                              width: 3,
+                            ),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(
+                              replySenderLabel,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.primary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              message.replyToText ?? '',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: textColor.withValues(alpha: 0.82),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (isDeleted)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            Icons.block_rounded,
+                            size: 16,
+                            color: timestampColor,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              isMine
+                                  ? 'You deleted this message'
+                                  : 'This message was deleted',
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: timestampColor,
+                                fontStyle: FontStyle.italic,
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    else
+                      Text(
+                        message.text,
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                          color: textColor,
+                          fontSize:
+                              (theme.textTheme.bodyLarge?.fontSize ?? 17) *
+                              style.fontScale,
+                        ),
+                      ),
+                    if (style.showTimestamps || isMine) ...<Widget>[
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          if (style.showTimestamps)
+                            Text(
+                              ChatDateFormatter.formatMessageTime(
+                                message.sentAt,
+                                use24HourFormat: use24HourFormat,
+                              ),
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontSize: 11,
+                                color: timestampColor,
+                              ),
+                            ),
+                          if (isMine && !isDeleted) ...<Widget>[
+                            const SizedBox(width: 4),
+                            MessageStatusIcon(
+                              status: message.statusFor(
+                                participantIds: participantIds,
+                              ),
+                              defaultColor: timestampColor,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
               ),
+              if (reactionCounts.isNotEmpty)
+                Positioned(
+                  bottom: -14,
+                  right: isMine ? 8 : null,
+                  left: isMine ? null : 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: theme.colorScheme.outlineVariant.withValues(
+                          alpha: 0.4,
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: reactionCounts.entries.map((entry) {
+                        return GestureDetector(
+                          onTap: () => onTapReactionChip(entry.key),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 2),
+                            child: Text(
+                              entry.value > 1
+                                  ? '${entry.key} ${entry.value}'
+                                  : entry.key,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                ),
             ],
-          ],
+          ),
         ),
       ),
     );
