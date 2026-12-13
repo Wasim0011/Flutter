@@ -19,6 +19,7 @@ class Message {
     required this.text,
     required this.sentAt,
     this.type = MessageType.text,
+    this.imageUrl,
     this.deliveredTo = const <String>[],
     this.readBy = const <String>[],
     this.replyToMessageId,
@@ -35,6 +36,9 @@ class Message {
   final String text;
   final DateTime sentAt;
   final MessageType type;
+
+  /// Download URL when [type] is [MessageType.image].
+  final String? imageUrl;
 
   /// User IDs of recipients whose devices have received this message.
   final List<String> deliveredTo;
@@ -56,12 +60,25 @@ class Message {
   /// Whether the sender deleted this message for all participants.
   final bool deletedForEveryone;
 
+  bool get isImage =>
+      type == MessageType.image && imageUrl != null && imageUrl!.isNotEmpty;
+
   bool get hasReply =>
       replyToMessageId != null &&
       replyToText != null &&
       replyToText!.trim().isNotEmpty;
 
   bool isDeletedFor(String userId) => deletedFor.contains(userId);
+
+  /// Short human-readable summary used in reply quotes and chat list previews.
+  String get previewLabel {
+    if (deletedForEveryone) return 'This message was deleted';
+    if (isImage) {
+      final String caption = text.trim();
+      return caption.isNotEmpty ? '📷 $caption' : '📷 Photo';
+    }
+    return text;
+  }
 
   /// Aggregates [reactions] into `emoji -> count` preserving insertion order.
   Map<String, int> get reactionCounts {
@@ -103,6 +120,7 @@ class Message {
           other.text == text &&
           other.sentAt == sentAt &&
           other.type == type &&
+          other.imageUrl == imageUrl &&
           _listEquals(other.deliveredTo, deliveredTo) &&
           _listEquals(other.readBy, readBy) &&
           other.replyToMessageId == replyToMessageId &&
@@ -120,6 +138,7 @@ class Message {
     text,
     sentAt,
     type,
+    imageUrl,
     Object.hashAll(deliveredTo),
     Object.hashAll(readBy),
     replyToMessageId,
@@ -134,10 +153,10 @@ class Message {
 
   @override
   String toString() =>
-      'Message(id: $id, senderId: $senderId, text: $text, sentAt: $sentAt)';
+      'Message(id: $id, senderId: $senderId, type: $type, text: $text, sentAt: $sentAt)';
 }
 
-enum MessageType { text }
+enum MessageType { text, image }
 
 bool _listEquals(List<String> a, List<String> b) {
   if (a.length != b.length) return false;

@@ -56,7 +56,7 @@ service cloud.firestore {
             || (
               resource.data.senderId == request.auth.uid
               && request.resource.data.diff(resource.data)
-                .affectedKeys().hasOnly(['deletedForEveryone', 'text', 'reactions'])
+                .affectedKeys().hasOnly(['deletedForEveryone', 'text', 'reactions', 'imageUrl'])
               && request.resource.data.deletedForEveryone == true
             )
           );

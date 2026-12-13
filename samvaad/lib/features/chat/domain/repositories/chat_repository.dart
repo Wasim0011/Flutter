@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import '../../../../core/error/result.dart';
 import '../entities/conversation.dart';
 import '../entities/message.dart';
@@ -34,6 +35,19 @@ abstract interface class ChatRepository {
     required String conversationId,
     required String senderId,
     required String text,
+    String? replyToMessageId,
+    String? replyToSenderId,
+    String? replyToText,
+  });
+
+  /// Uploads [imageBytes] to cloud storage and sends an image message with an
+  /// optional [caption] into [conversationId].
+  Future<Result<void>> sendImageMessage({
+    required String conversationId,
+    required String senderId,
+    required Uint8List imageBytes,
+    required String fileName,
+    String caption = '',
     String? replyToMessageId,
     String? replyToSenderId,
     String? replyToText,

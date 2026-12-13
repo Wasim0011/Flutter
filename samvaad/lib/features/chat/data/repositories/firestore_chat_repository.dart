@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import '../../../../core/error/failure.dart';
 import '../../../../core/error/result.dart';
 import '../../domain/entities/conversation.dart';
@@ -8,12 +10,16 @@ import '../../domain/repositories/chat_repository.dart';
 
 typedef _JsonMap = Map<String, dynamic>;
 
-/// Firestore implementation of [ChatRepository].
+/// Firestore & Cloud Storage implementation of [ChatRepository].
 class FirestoreChatRepository implements ChatRepository {
-  FirestoreChatRepository({FirebaseFirestore? firestore})
-    : _firestore = firestore ?? FirebaseFirestore.instance;
+  FirestoreChatRepository({
+    FirebaseFirestore? firestore,
+    FirebaseStorage? storage,
+  }) : _firestore = firestore ?? FirebaseFirestore.instance,
+       _storage = storage ?? FirebaseStorage.instance;
 
   final FirebaseFirestore _firestore;
+  final FirebaseStorage _storage;
 
   CollectionReference<_JsonMap> get _conversations =>
       _firestore.collection('conversations');
@@ -202,60 +208,139 @@ class FirestoreChatRepository implements ChatRepository {
     String? replyToText,
   }) async {
     try {
-      final DateTime now = DateTime.now();
-      final DocumentReference<_JsonMap> conversationRef = _conversations.doc(
-        conversationId,
+      await _writeMessageDocument(
+        conversationId: conversationId,
+        senderId: senderId,
+        text: text,
+        type: MessageType.text,
+        previewText: text,
+        replyToMessageId: replyToMessageId,
+        replyToSenderId: replyToSenderId,
+        replyToText: replyToText,
       );
-
-      final DocumentSnapshot<_JsonMap> convSnap = await conversationRef.get();
-      final List<String> participants = convSnap.exists
-          ? List<String>.from(
-              convSnap.data()?['participantIds'] as List? ?? const <String>[],
-            )
-          : const <String>[];
-
-      final _JsonMap messagePayload = <String, dynamic>{
-        'senderId': senderId,
-        'text': text,
-        'sentAt': Timestamp.fromDate(now),
-        'type': MessageType.text.name,
-        'deliveredTo': const <String>[],
-        'readBy': const <String>[],
-        'reactions': const <String, String>{},
-        'deletedFor': const <String>[],
-        'deletedForEveryone': false,
-      };
-      if (replyToMessageId != null && replyToText != null) {
-        messagePayload['replyToMessageId'] = replyToMessageId;
-        messagePayload['replyToSenderId'] = replyToSenderId;
-        messagePayload['replyToText'] = replyToText;
-      }
-
-      await conversationRef.collection('messages').add(messagePayload);
-
-      final Map<String, Object?> metadataUpdate = <String, Object?>{
-        'lastMessagePreview': text,
-        'lastMessageAt': Timestamp.fromDate(now),
-        'hiddenFor': const <String>[],
-      };
-      for (final String uid in participants) {
-        if (uid != senderId) {
-          metadataUpdate['unreadCounts.$uid'] = FieldValue.increment(1);
-        }
-      }
-
-      if (convSnap.exists) {
-        await conversationRef.update(metadataUpdate);
-      } else {
-        await conversationRef.set(<String, dynamic>{
-          'lastMessagePreview': text,
-          'lastMessageAt': Timestamp.fromDate(now),
-        }, SetOptions(merge: true));
-      }
-
       return const Result.success(null);
     } catch (e) {
       return Result.failure(Failure.unexpected(e.toString()));
+    }
+  }
+
+  @override
+  Future<Result<void>> sendImageMessage({
+    required String conversationId,
+    required String senderId,
+    required Uint8List imageBytes,
+    required String fileName,
+    String caption = '',
+    String? replyToMessageId,
+    String? replyToSenderId,
+    String? replyToText,
+  }) async {
+    try {
+      final String sanitizedName = fileName.replaceAll(
+        RegExp(r'[^a-zA-Z0-9._-]'),
+        '_',
+      );
+      final String storagePath =
+          'chat_media/$conversationId/${senderId}_${DateTime.now().millisecondsSinceEpoch}_$sanitizedName';
+      final Reference storageRef = _storage.ref().child(storagePath);
+
+      await storageRef.putData(
+        imageBytes,
+        SettableMetadata(contentType: _inferImageMimeType(sanitizedName)),
+      );
+      final String downloadUrl = await storageRef.getDownloadURL();
+
+      final String trimmedCaption = caption.trim();
+      final String preview = trimmedCaption.isNotEmpty
+          ? '📷 $trimmedCaption'
+          : '📷 Photo';
+
+      await _writeMessageDocument(
+        conversationId: conversationId,
+        senderId: senderId,
+        text: trimmedCaption,
+        type: MessageType.image,
+        imageUrl: downloadUrl,
+        previewText: preview,
+        replyToMessageId: replyToMessageId,
+        replyToSenderId: replyToSenderId,
+        replyToText: replyToText,
+      );
+      return const Result.success(null);
+    } catch (e) {
+      return Result.failure(Failure.unexpected(e.toString()));
+    }
+  }
+
+  String _inferImageMimeType(String fileName) {
+    final String lower = fileName.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    return 'image/jpeg';
+  }
+
+  Future<void> _writeMessageDocument({
+    required String conversationId,
+    required String senderId,
+    required String text,
+    required MessageType type,
+    required String previewText,
+    String? imageUrl,
+    String? replyToMessageId,
+    String? replyToSenderId,
+    String? replyToText,
+  }) async {
+    final DateTime now = DateTime.now();
+    final DocumentReference<_JsonMap> conversationRef = _conversations.doc(
+      conversationId,
+    );
+
+    final DocumentSnapshot<_JsonMap> convSnap = await conversationRef.get();
+    final List<String> participants = convSnap.exists
+        ? List<String>.from(
+            convSnap.data()?['participantIds'] as List? ?? const <String>[],
+          )
+        : const <String>[];
+
+    final _JsonMap messagePayload = <String, dynamic>{
+      'senderId': senderId,
+      'text': text,
+      'sentAt': Timestamp.fromDate(now),
+      'type': type.name,
+      'imageUrl': ?imageUrl,
+      'deliveredTo': const <String>[],
+      'readBy': const <String>[],
+      'reactions': const <String, String>{},
+      'deletedFor': const <String>[],
+      'deletedForEveryone': false,
+    };
+    if (replyToMessageId != null && replyToText != null) {
+      messagePayload['replyToMessageId'] = replyToMessageId;
+      messagePayload['replyToSenderId'] = replyToSenderId;
+      messagePayload['replyToText'] = replyToText;
+    }
+
+    await conversationRef.collection('messages').add(messagePayload);
+
+    final Map<String, Object?> metadataUpdate = <String, Object?>{
+      'lastMessagePreview': previewText,
+      'lastMessageAt': Timestamp.fromDate(now),
+      'hiddenFor': const <String>[],
+    };
+    for (final String uid in participants) {
+      if (uid != senderId) {
+        metadataUpdate['unreadCounts.$uid'] = FieldValue.increment(1);
+      }
+    }
+
+    if (convSnap.exists) {
+      await conversationRef.update(metadataUpdate);
+    } else {
+      await conversationRef.set(<String, dynamic>{
+        'lastMessagePreview': previewText,
+        'lastMessageAt': Timestamp.fromDate(now),
+      }, SetOptions(merge: true));
     }
   }
 
@@ -416,15 +501,16 @@ class FirestoreChatRepository implements ChatRepository {
       final DocumentReference<_JsonMap> conversationRef = _conversations.doc(
         conversationId,
       );
-      await conversationRef.collection('messages').doc(messageId).update(
-        <String, Object?>{
-          'deletedForEveryone': true,
-          'text': '',
-          'reactions': const <String, String>{},
-        },
-      );
+      await conversationRef
+          .collection('messages')
+          .doc(messageId)
+          .update(<String, Object?>{
+            'deletedForEveryone': true,
+            'text': '',
+            'imageUrl': null,
+            'reactions': const <String, String>{},
+          });
 
-      // If this was the latest message, update the conversation list preview.
       final QuerySnapshot<_JsonMap> latestSnap = await conversationRef
           .collection('messages')
           .orderBy('sentAt', descending: true)
@@ -539,9 +625,13 @@ class FirestoreChatRepository implements ChatRepository {
       id: doc.id,
       conversationId: doc.reference.parent.parent!.id,
       senderId: data['senderId'] as String,
-      text: data['text'] as String,
+      text: (data['text'] as String?) ?? '',
       sentAt: (data['sentAt'] as Timestamp).toDate(),
-      type: MessageType.values.firstWhere((t) => t.name == data['type']),
+      type: MessageType.values.firstWhere(
+        (t) => t.name == data['type'],
+        orElse: () => MessageType.text,
+      ),
+      imageUrl: data['imageUrl'] as String?,
       deliveredTo: List<String>.from(
         data['deliveredTo'] as List? ?? const <String>[],
       ),

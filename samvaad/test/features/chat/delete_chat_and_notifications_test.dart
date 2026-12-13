@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:samvaad/core/error/result.dart';
@@ -16,6 +16,7 @@ import 'package:samvaad/features/chat/presentation/controllers/message_thread_co
 import 'package:samvaad/features/chat/presentation/pages/conversation_list_page.dart';
 import 'package:samvaad/features/chat/presentation/pages/conversation_page.dart';
 import 'package:samvaad/features/chat/presentation/providers/chat_providers.dart';
+import 'dart:typed_data';
 
 class _NoopPushNotificationService implements PushNotificationService {
   @override
@@ -36,6 +37,18 @@ class _FakeDeleteChatRepository implements ChatRepository {
   final Conversation conversation;
   final List<String> deletedForCalls = <String>[];
   final List<String> clearedForCalls = <String>[];
+
+  @override
+  Future<Result<void>> sendImageMessage({
+    required String conversationId,
+    required String senderId,
+    required Uint8List imageBytes,
+    required String fileName,
+    String caption = '',
+    String? replyToMessageId,
+    String? replyToSenderId,
+    String? replyToText,
+  }) async => const Result.success(null);
 
   @override
   Stream<List<Conversation>> watchConversations(String userId) =>

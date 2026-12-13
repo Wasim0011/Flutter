@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../domain/entities/chat_wallpaper.dart';
 
 /// Renders either Samvaad's WhatsApp-inspired default communication doodle

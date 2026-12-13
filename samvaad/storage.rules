@@ -13,5 +13,14 @@ service firebase.storage {
       allow delete: if request.auth != null
         && request.auth.uid == userId;
     }
+
+    // Chat media: signed-in users can view shared chat photos and upload
+    // images up to 10 MB.
+    match /chat_media/{conversationId}/{fileName} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
   }
 }

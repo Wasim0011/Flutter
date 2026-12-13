@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:samvaad/core/error/failure.dart';
 import 'package:samvaad/core/error/result.dart';
 import 'package:samvaad/features/chat/domain/entities/conversation.dart';
@@ -23,6 +24,55 @@ class FakeChatRepository implements ChatRepository {
     _messageControllers[conversationId]?.add(
       List<Message>.of(_messages[conversationId] ?? const <Message>[]),
     );
+  }
+
+  @override
+  Future<Result<void>> sendImageMessage({
+    required String conversationId,
+    required String senderId,
+    required Uint8List imageBytes,
+    required String fileName,
+    String caption = '',
+    String? replyToMessageId,
+    String? replyToSenderId,
+    String? replyToText,
+  }) async {
+    final String trimmedCaption = caption.trim();
+    final message = Message(
+      id: _nextId(),
+      conversationId: conversationId,
+      senderId: senderId,
+      text: trimmedCaption,
+      sentAt: DateTime.now(),
+      type: MessageType.image,
+      imageUrl: 'https://example.com/fake_$fileName',
+      replyToMessageId: replyToMessageId,
+      replyToSenderId: replyToSenderId,
+      replyToText: replyToText,
+    );
+    _messages.putIfAbsent(conversationId, () => []).add(message);
+    _emitMessages(conversationId);
+
+    final existing = _conversations[conversationId];
+    if (existing != null) {
+      _conversations[conversationId] = Conversation(
+        id: existing.id,
+        type: existing.type,
+        participantIds: existing.participantIds,
+        createdAt: existing.createdAt,
+        title: existing.title,
+        lastMessagePreview: trimmedCaption.isNotEmpty
+            ? '📷 $trimmedCaption'
+            : '📷 Photo',
+        lastMessageAt: message.sentAt,
+        unreadCounts: existing.unreadCounts,
+        hiddenFor: const <String>[],
+        clearedAtByUser: existing.clearedAtByUser,
+      );
+      _emitConversations();
+    }
+
+    return const Result.success(null);
   }
 
   @override
@@ -110,6 +160,7 @@ class FakeChatRepository implements ChatRepository {
       text: msg.text,
       sentAt: msg.sentAt,
       type: msg.type,
+      imageUrl: msg.imageUrl,
       deliveredTo: msg.deliveredTo,
       readBy: msg.readBy,
       replyToMessageId: msg.replyToMessageId,
@@ -141,6 +192,7 @@ class FakeChatRepository implements ChatRepository {
       text: msg.text,
       sentAt: msg.sentAt,
       type: msg.type,
+      imageUrl: msg.imageUrl,
       deliveredTo: msg.deliveredTo,
       readBy: msg.readBy,
       replyToMessageId: msg.replyToMessageId,
@@ -172,6 +224,7 @@ class FakeChatRepository implements ChatRepository {
       text: '',
       sentAt: msg.sentAt,
       type: msg.type,
+      imageUrl: null,
       deliveredTo: msg.deliveredTo,
       readBy: msg.readBy,
       deletedFor: msg.deletedFor,

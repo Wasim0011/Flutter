@@ -1,8 +1,9 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../../../core/providers/notification_providers.dart';
 import '../../../../core/router/app_routes.dart';
 import '../../../../core/utils/chat_date_formatter.dart';
@@ -21,6 +22,8 @@ import '../providers/chat_providers.dart';
 import '../providers/wallpaper_providers.dart';
 import '../widgets/chat_display_style.dart';
 import '../widgets/chat_wallpaper_background.dart';
+import '../widgets/full_screen_image_viewer.dart';
+import '../widgets/image_send_preview_dialog.dart';
 import '../widgets/message_action_sheet.dart';
 import '../widgets/message_status_icon.dart';
 
@@ -37,11 +40,13 @@ class ConversationPage extends ConsumerStatefulWidget {
   const ConversationPage({
     required this.conversationId,
     required this.title,
+    this.imagePicker,
     super.key,
   });
 
   final String conversationId;
   final String title;
+  final ImagePicker? imagePicker;
 
   @override
   ConsumerState<ConversationPage> createState() => _ConversationPageState();
@@ -50,16 +55,19 @@ class ConversationPage extends ConsumerStatefulWidget {
 class _ConversationPageState extends ConsumerState<ConversationPage> {
   final TextEditingController _textController = TextEditingController();
   final FocusNode _inputFocusNode = FocusNode();
+  late final ImagePicker _picker;
   Timer? _midnightTimer;
   String? _lastReadSyncSignature;
   late final ActiveConversationNotifier _activeConversationNotifier;
 
   Message? _replyingTo;
   bool _isSending = false;
+  bool _isUploadingMedia = false;
 
   @override
   void initState() {
     super.initState();
+    _picker = widget.imagePicker ?? ImagePicker();
     _activeConversationNotifier = ref.read(
       activeConversationIdProvider.notifier,
     );
@@ -139,7 +147,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
           text: text,
           replyToMessageId: replyTarget?.id,
           replyToSenderId: replyTarget?.senderId,
-          replyToText: replyTarget?.text,
+          replyToText: replyTarget?.previewLabel,
         );
 
     if (!mounted) return;
@@ -158,6 +166,115 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         );
       },
     );
+  }
+
+  Future<void> _showAttachmentPicker(String currentUserId) async {
+    if (_isUploadingMedia) return;
+    final ImageSource? source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                ListTile(
+                  leading: const Icon(Icons.photo_library_outlined),
+                  title: const Text('Choose from gallery'),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  onTap: () =>
+                      Navigator.of(sheetContext).pop(ImageSource.gallery),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.photo_camera_outlined),
+                  title: const Text('Take a photo'),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  onTap: () =>
+                      Navigator.of(sheetContext).pop(ImageSource.camera),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (source == null || !mounted) return;
+    await _pickAndSendImage(currentUserId: currentUserId, source: source);
+  }
+
+  Future<void> _pickAndSendImage({
+    required String currentUserId,
+    required ImageSource source,
+  }) async {
+    try {
+      final XFile? picked = await _picker.pickImage(
+        source: source,
+        maxWidth: 1920,
+        maxHeight: 1920,
+        imageQuality: 85,
+      );
+      if (picked == null || !mounted) return;
+
+      final Uint8List bytes = await picked.readAsBytes();
+      if (!mounted) return;
+
+      final String? caption = await showImageSendPreviewDialog(
+        context: context,
+        imageBytes: bytes,
+        recipientTitle: widget.title,
+      );
+      if (caption == null || !mounted) return;
+
+      final Message? replyTarget = _replyingTo;
+      setState(() {
+        _replyingTo = null;
+        _isUploadingMedia = true;
+      });
+
+      final result = await ref
+          .read(chatRepositoryProvider)
+          .sendImageMessage(
+            conversationId: widget.conversationId,
+            senderId: currentUserId,
+            imageBytes: bytes,
+            fileName: picked.name,
+            caption: caption,
+            replyToMessageId: replyTarget?.id,
+            replyToSenderId: replyTarget?.senderId,
+            replyToText: replyTarget?.previewLabel,
+          );
+
+      if (!mounted) return;
+      setState(() {
+        _isUploadingMedia = false;
+      });
+
+      result.fold(
+        onSuccess: (_) {},
+        onFailure: (failure) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Couldn\'t send photo: ${failure.message}')),
+          );
+        },
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isUploadingMedia = false;
+      });
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Couldn\'t select photo: $e')));
+    }
   }
 
   Future<void> _toggleReaction({
@@ -685,6 +802,10 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                         child: _MessageBubble(
                           message: message,
                           isMine: isMine,
+                          senderLabel: _senderLabelFor(
+                            message.senderId,
+                            currentUserId,
+                          ),
                           style: style,
                           use24HourFormat: use24HourFormat,
                           participantIds: participantIds,
@@ -747,6 +868,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                 },
               ),
             ),
+            if (_isUploadingMedia)
+              const LinearProgressIndicator(minHeight: 2.5),
             SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
@@ -759,11 +882,25 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                           _replyingTo!.senderId,
                           currentUserId,
                         ),
-                        quotedText: _replyingTo!.text,
+                        quotedText: _replyingTo!.previewLabel,
                         onCancel: () => setState(() => _replyingTo = null),
                       ),
                     Row(
                       children: <Widget>[
+                        Semantics(
+                          button: true,
+                          label: 'Attach photo',
+                          enabled: !_isUploadingMedia,
+                          child: IconButton(
+                            onPressed: _isUploadingMedia
+                                ? null
+                                : () => _showAttachmentPicker(currentUserId),
+                            icon: const Icon(
+                              Icons.add_photo_alternate_outlined,
+                            ),
+                            tooltip: 'Attach photo',
+                          ),
+                        ),
                         Expanded(
                           child: TextField(
                             controller: _textController,
@@ -1010,6 +1147,7 @@ class _MessageBubble extends StatelessWidget {
   const _MessageBubble({
     required this.message,
     required this.isMine,
+    required this.senderLabel,
     required this.style,
     required this.use24HourFormat,
     required this.participantIds,
@@ -1020,6 +1158,7 @@ class _MessageBubble extends StatelessWidget {
 
   final Message message;
   final bool isMine;
+  final String senderLabel;
   final ChatDisplayStyle style;
   final bool use24HourFormat;
   final List<String> participantIds;
@@ -1041,9 +1180,15 @@ class _MessageBubble extends StatelessWidget {
         : theme.colorScheme.onSurfaceVariant;
 
     final bool isDeleted = message.deletedForEveryone;
+    final bool showImage = !isDeleted && message.isImage;
     final Map<String, int> reactionCounts = isDeleted
         ? const <String, int>{}
         : message.reactionCounts;
+
+    final String formattedTime = ChatDateFormatter.formatMessageTime(
+      message.sentAt,
+      use24HourFormat: use24HourFormat,
+    );
 
     return Align(
       alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
@@ -1058,9 +1203,9 @@ class _MessageBubble extends StatelessWidget {
             clipBehavior: Clip.none,
             children: <Widget>[
               Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
+                padding: EdgeInsets.symmetric(
+                  horizontal: showImage ? 8 : 14,
+                  vertical: showImage ? 8 : 10,
                 ),
                 constraints: BoxConstraints(
                   maxWidth: MediaQuery.of(context).size.width * 0.78,
@@ -1154,16 +1299,85 @@ class _MessageBubble extends StatelessWidget {
                           ),
                         ],
                       )
-                    else
-                      Text(
-                        message.text,
-                        style: theme.textTheme.bodyLarge?.copyWith(
-                          color: textColor,
-                          fontSize:
-                              (theme.textTheme.bodyLarge?.fontSize ?? 17) *
-                              style.fontScale,
+                    else ...<Widget>[
+                      if (showImage)
+                        GestureDetector(
+                          onTap: () => showFullScreenChatImage(
+                            context: context,
+                            imageUrl: message.imageUrl!,
+                            senderLabel: senderLabel,
+                            timestampLabel: formattedTime,
+                            caption: message.text,
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                maxHeight: 260,
+                                minWidth: 180,
+                              ),
+                              child: Image.network(
+                                message.imageUrl!,
+                                fit: BoxFit.cover,
+                                semanticLabel: message.text.trim().isNotEmpty
+                                    ? 'Shared photo: ${message.text}'
+                                    : 'Shared photo',
+                                loadingBuilder:
+                                    (context, child, loadingProgress) {
+                                      if (loadingProgress == null) return child;
+                                      return Container(
+                                        height: 180,
+                                        width: 220,
+                                        color: Colors.black.withValues(
+                                          alpha: 0.12,
+                                        ),
+                                        child: const Center(
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                errorBuilder: (context, error, stackTrace) =>
+                                    Container(
+                                      height: 140,
+                                      width: 220,
+                                      color: Colors.black.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                      child: const Center(
+                                        child: Icon(
+                                          Icons.broken_image_outlined,
+                                          size: 32,
+                                        ),
+                                      ),
+                                    ),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
+                      if (message.text.trim().isNotEmpty)
+                        Padding(
+                          padding: EdgeInsets.only(
+                            top: showImage ? 6 : 0,
+                            left: showImage ? 4 : 0,
+                            right: showImage ? 4 : 0,
+                          ),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              message.text,
+                              style: theme.textTheme.bodyLarge?.copyWith(
+                                color: textColor,
+                                fontSize:
+                                    (theme.textTheme.bodyLarge?.fontSize ??
+                                        17) *
+                                    style.fontScale,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                     if (style.showTimestamps || isMine) ...<Widget>[
                       const SizedBox(height: 4),
                       Row(
@@ -1171,10 +1385,7 @@ class _MessageBubble extends StatelessWidget {
                         children: <Widget>[
                           if (style.showTimestamps)
                             Text(
-                              ChatDateFormatter.formatMessageTime(
-                                message.sentAt,
-                                use24HourFormat: use24HourFormat,
-                              ),
+                              formattedTime,
                               style: theme.textTheme.labelSmall?.copyWith(
                                 fontSize: 11,
                                 color: timestampColor,
