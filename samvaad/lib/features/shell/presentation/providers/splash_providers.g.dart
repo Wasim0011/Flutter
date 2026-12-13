@@ -59,4 +59,4 @@ final class SplashHoldProvider
   }
 }
 
-String _$splashHoldHash() => r'e95fa762b705ecc86fbcf7c2d1121d42ad7176a4';
+String _$splashHoldHash() => r'4a8e91089840446240e1c3f92c86118559aff0ff';
