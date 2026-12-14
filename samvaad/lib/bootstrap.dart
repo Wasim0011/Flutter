@@ -1,11 +1,11 @@
 import 'package:firebase_core/firebase_core.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_native_splash/flutter_native_splash.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-
+import 'package:material_ui/material_ui.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
+import 'core/widgets/presence_lifecycle_observer.dart';
 import 'features/calling/presentation/widgets/incoming_call_gate.dart';
 import 'firebase_options.dart';
 
@@ -16,7 +16,11 @@ Future<void> bootstrap() async {
     await Firebase.initializeApp(
       options: DefaultFirebaseOptions.currentPlatform,
     );
-    runApp(const ProviderScope(child: SamvaadApp()));
+    runApp(
+      const ProviderScope(
+        child: PresenceLifecycleObserver(child: SamvaadApp()),
+      ),
+    );
   } catch (e) {
     FlutterNativeSplash.remove();
     runApp(

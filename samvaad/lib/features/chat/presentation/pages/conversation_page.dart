@@ -1,12 +1,15 @@
 import 'dart:async';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
+import '../../../../core/presence/presence_providers.dart';
+import '../../../../core/presence/user_presence.dart';
 import '../../../../core/providers/notification_providers.dart';
 import '../../../../core/router/app_routes.dart';
 import '../../../../core/utils/chat_date_formatter.dart';
+import '../../../../core/utils/presence_formatter.dart';
 import '../../../../core/widgets/avatar_preview_dialog.dart';
 import '../../../../core/widgets/user_avatar.dart';
 import '../../../auth/domain/entities/app_user.dart';
@@ -17,6 +20,7 @@ import '../../../calling/presentation/providers/call_providers.dart';
 import '../../domain/entities/chat_wallpaper.dart';
 import '../../domain/entities/conversation.dart';
 import '../../domain/entities/message.dart';
+import '../../domain/repositories/chat_repository.dart';
 import '../controllers/message_thread_controller.dart';
 import '../providers/chat_providers.dart';
 import '../providers/wallpaper_providers.dart';
@@ -26,13 +30,13 @@ import '../widgets/full_screen_image_viewer.dart';
 import '../widgets/image_send_preview_dialog.dart';
 import '../widgets/message_action_sheet.dart';
 import '../widgets/message_status_icon.dart';
+import '../widgets/typing_indicator_bubble.dart';
 
-final conversationDetailsProvider = FutureProvider.autoDispose
-    .family<Conversation?, String>((ref, conversationId) async {
-      final result = await ref
+final conversationDetailsProvider = StreamProvider.autoDispose
+    .family<Conversation?, String>((ref, conversationId) {
+      return ref
           .watch(chatRepositoryProvider)
-          .getConversationById(conversationId);
-      return result.fold(onSuccess: (c) => c, onFailure: (_) => null);
+          .watchConversation(conversationId);
     });
 
 /// The messaging screen for one conversation.
@@ -56,9 +60,15 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   final TextEditingController _textController = TextEditingController();
   final FocusNode _inputFocusNode = FocusNode();
   late final ImagePicker _picker;
-  Timer? _midnightTimer;
-  String? _lastReadSyncSignature;
+  late final ChatRepository _chatRepository;
   late final ActiveConversationNotifier _activeConversationNotifier;
+
+  Timer? _midnightTimer;
+  Timer? _typingIdleTimer;
+  DateTime? _lastTypingSentAt;
+  bool _isCurrentlyTyping = false;
+  String? _cachedUserId;
+  String? _lastReadSyncSignature;
 
   Message? _replyingTo;
   bool _isSending = false;
@@ -68,18 +78,70 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   void initState() {
     super.initState();
     _picker = widget.imagePicker ?? ImagePicker();
+    _chatRepository = ref.read(chatRepositoryProvider);
     _activeConversationNotifier = ref.read(
       activeConversationIdProvider.notifier,
     );
+    _textController.addListener(_onComposerTextChanged);
     _scheduleMidnightRefresh();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _activeConversationNotifier.setActive(widget.conversationId);
       final String? userId = ref.read(authStateChangesProvider).value?.id;
+      _cachedUserId = userId;
       if (userId != null) {
         _syncReadReceipts(userId: userId, signature: 'initial');
       }
     });
+  }
+
+  void _onComposerTextChanged() {
+    final String? userId = _cachedUserId;
+    if (userId == null) return;
+
+    final bool hasText = _textController.text.trim().isNotEmpty;
+    if (!hasText) {
+      _clearTypingIndicator(userId);
+      return;
+    }
+
+    final DateTime now = DateTime.now();
+    final bool needsHeartbeat =
+        !_isCurrentlyTyping ||
+        _lastTypingSentAt == null ||
+        now.difference(_lastTypingSentAt!) >= const Duration(seconds: 4);
+
+    if (needsHeartbeat) {
+      _isCurrentlyTyping = true;
+      _lastTypingSentAt = now;
+      unawaited(
+        _chatRepository.setTypingStatus(
+          conversationId: widget.conversationId,
+          userId: userId,
+          isTyping: true,
+        ),
+      );
+    }
+
+    _typingIdleTimer?.cancel();
+    _typingIdleTimer = Timer(const Duration(seconds: 3), () {
+      _clearTypingIndicator(userId);
+    });
+  }
+
+  void _clearTypingIndicator(String userId) {
+    _typingIdleTimer?.cancel();
+    _typingIdleTimer = null;
+    if (!_isCurrentlyTyping) return;
+    _isCurrentlyTyping = false;
+    _lastTypingSentAt = null;
+    unawaited(
+      _chatRepository.setTypingStatus(
+        conversationId: widget.conversationId,
+        userId: userId,
+        isTyping: false,
+      ),
+    );
   }
 
   Future<void> _syncReadReceipts({
@@ -89,12 +151,10 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     if (_lastReadSyncSignature == signature) return;
     _lastReadSyncSignature = signature;
 
-    final result = await ref
-        .read(chatRepositoryProvider)
-        .markConversationAsRead(
-          conversationId: widget.conversationId,
-          userId: userId,
-        );
+    final result = await _chatRepository.markConversationAsRead(
+      conversationId: widget.conversationId,
+      userId: userId,
+    );
 
     if (result.isFailure && mounted && _lastReadSyncSignature == signature) {
       _lastReadSyncSignature = null;
@@ -114,6 +174,18 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   void dispose() {
     _activeConversationNotifier.setActive(null);
     _midnightTimer?.cancel();
+    _typingIdleTimer?.cancel();
+    final String? uid = _cachedUserId;
+    if (_isCurrentlyTyping && uid != null) {
+      unawaited(
+        _chatRepository.setTypingStatus(
+          conversationId: widget.conversationId,
+          userId: uid,
+          isTyping: false,
+        ),
+      );
+    }
+    _textController.removeListener(_onComposerTextChanged);
     _textController.dispose();
     _inputFocusNode.dispose();
     super.dispose();
@@ -132,6 +204,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     final String text = _textController.text.trim();
     if (text.isEmpty || _isSending) return;
 
+    _clearTypingIndicator(currentUserId);
     final Message? replyTarget = _replyingTo;
     _textController.clear();
     setState(() {
@@ -139,16 +212,14 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       _isSending = true;
     });
 
-    final result = await ref
-        .read(chatRepositoryProvider)
-        .sendMessage(
-          conversationId: widget.conversationId,
-          senderId: currentUserId,
-          text: text,
-          replyToMessageId: replyTarget?.id,
-          replyToSenderId: replyTarget?.senderId,
-          replyToText: replyTarget?.previewLabel,
-        );
+    final result = await _chatRepository.sendMessage(
+      conversationId: widget.conversationId,
+      senderId: currentUserId,
+      text: text,
+      replyToMessageId: replyTarget?.id,
+      replyToSenderId: replyTarget?.senderId,
+      replyToText: replyTarget?.previewLabel,
+    );
 
     if (!mounted) return;
     setState(() {
@@ -240,18 +311,16 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         _isUploadingMedia = true;
       });
 
-      final result = await ref
-          .read(chatRepositoryProvider)
-          .sendImageMessage(
-            conversationId: widget.conversationId,
-            senderId: currentUserId,
-            imageBytes: bytes,
-            fileName: picked.name,
-            caption: caption,
-            replyToMessageId: replyTarget?.id,
-            replyToSenderId: replyTarget?.senderId,
-            replyToText: replyTarget?.previewLabel,
-          );
+      final result = await _chatRepository.sendImageMessage(
+        conversationId: widget.conversationId,
+        senderId: currentUserId,
+        imageBytes: bytes,
+        fileName: picked.name,
+        caption: caption,
+        replyToMessageId: replyTarget?.id,
+        replyToSenderId: replyTarget?.senderId,
+        replyToText: replyTarget?.previewLabel,
+      );
 
       if (!mounted) return;
       setState(() {
@@ -282,14 +351,12 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     required String currentUserId,
     required String emoji,
   }) async {
-    final result = await ref
-        .read(chatRepositoryProvider)
-        .toggleReaction(
-          conversationId: widget.conversationId,
-          messageId: message.id,
-          userId: currentUserId,
-          emoji: emoji,
-        );
+    final result = await _chatRepository.toggleReaction(
+      conversationId: widget.conversationId,
+      messageId: message.id,
+      userId: currentUserId,
+      emoji: emoji,
+    );
     if (!mounted) return;
     result.fold(
       onSuccess: (_) {},
@@ -305,13 +372,11 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     required Message message,
     required String currentUserId,
   }) async {
-    final result = await ref
-        .read(chatRepositoryProvider)
-        .deleteMessageForUser(
-          conversationId: widget.conversationId,
-          messageId: message.id,
-          userId: currentUserId,
-        );
+    final result = await _chatRepository.deleteMessageForUser(
+      conversationId: widget.conversationId,
+      messageId: message.id,
+      userId: currentUserId,
+    );
     if (!mounted) return;
     result.fold(
       onSuccess: (_) {},
@@ -327,13 +392,11 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     required Message message,
     required String currentUserId,
   }) async {
-    final result = await ref
-        .read(chatRepositoryProvider)
-        .deleteMessageForEveryone(
-          conversationId: widget.conversationId,
-          messageId: message.id,
-          senderId: currentUserId,
-        );
+    final result = await _chatRepository.deleteMessageForEveryone(
+      conversationId: widget.conversationId,
+      messageId: message.id,
+      senderId: currentUserId,
+    );
     if (!mounted) return;
     result.fold(
       onSuccess: (_) {},
@@ -384,13 +447,12 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
 
     if (confirmed != true || !mounted) return;
 
-    final repo = ref.read(chatRepositoryProvider);
     final result = deleteConversation
-        ? await repo.deleteConversationForUser(
+        ? await _chatRepository.deleteConversationForUser(
             conversationId: widget.conversationId,
             userId: currentUserId,
           )
-        : await repo.clearConversationHistoryForUser(
+        : await _chatRepository.clearConversationHistoryForUser(
             conversationId: widget.conversationId,
             userId: currentUserId,
           );
@@ -398,7 +460,6 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     if (!mounted) return;
     result.fold(
       onSuccess: (_) {
-        ref.invalidate(conversationDetailsProvider(widget.conversationId));
         if (deleteConversation) {
           context.pop();
         } else {
@@ -416,9 +477,9 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   }
 
   Future<void> _startCall(String currentUserId) async {
-    final conversationResult = await ref
-        .read(chatRepositoryProvider)
-        .getConversationById(widget.conversationId);
+    final conversationResult = await _chatRepository.getConversationById(
+      widget.conversationId,
+    );
 
     if (!mounted) return;
 
@@ -455,6 +516,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     required String currentUserId,
     required String? otherId,
     required bool isGroup,
+    required String? statusLabel,
   }) {
     final ThemeData theme = Theme.of(context);
     showModalBottomSheet<void>(
@@ -514,6 +576,20 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
+                    if (statusLabel != null) ...<Widget>[
+                      const SizedBox(height: 4),
+                      Text(
+                        statusLabel,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: statusLabel == 'Online'
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.onSurfaceVariant,
+                          fontWeight: statusLabel == 'Online'
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                        ),
+                      ),
+                    ],
                     if (bio != null && bio.trim().isNotEmpty) ...<Widget>[
                       const SizedBox(height: 6),
                       Text(
@@ -568,11 +644,37 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     return widget.title;
   }
 
+  String? _buildHeaderSubtitle({
+    required bool isTyping,
+    required bool isGroup,
+    required UserPresence? presence,
+    required DateTime now,
+    required bool use24HourFormat,
+  }) {
+    if (isTyping) {
+      return isGroup ? 'Someone is typing...' : 'typing...';
+    }
+    if (isGroup || presence == null) return null;
+    if (presence.isEffectivelyOnline(now: now)) {
+      return 'Online';
+    }
+    final DateTime? lastSeen = presence.visibleLastSeen;
+    if (lastSeen != null) {
+      return PresenceFormatter.formatLastSeen(
+        lastSeen,
+        now: now,
+        use24HourFormat: use24HourFormat,
+      );
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final bool use24HourFormat = MediaQuery.alwaysUse24HourFormatOf(context);
     final String? currentUserId = ref.watch(authStateChangesProvider).value?.id;
+    _cachedUserId = currentUserId;
 
     if (currentUserId == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
@@ -596,6 +698,27 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         conv?.participantIds ?? const <String>[];
     final DateTime? clearedAt = conv?.clearedAtFor(currentUserId);
 
+    final DateTime now = DateTime.now();
+    final List<String> activeTypers =
+        conv?.activeTypingUserIds(excludeUserId: currentUserId, now: now) ??
+        const <String>[];
+    final bool isOtherTyping = activeTypers.isNotEmpty;
+
+    final UserPresence? otherPresence = (!isGroup && otherId != null)
+        ? ref.watch(userPresenceProvider(otherId)).value
+        : null;
+    final bool isOtherOnline =
+        otherPresence?.isEffectivelyOnline(now: now) ?? false;
+
+    final String? headerSubtitle = _buildHeaderSubtitle(
+      isTyping: isOtherTyping,
+      isGroup: isGroup,
+      presence: otherPresence,
+      now: now,
+      use24HourFormat: use24HourFormat,
+    );
+    final bool highlightSubtitle = isOtherTyping || isOtherOnline;
+
     final ChatWallpaper wallpaper =
         ref.watch(conversationWallpaperProvider(widget.conversationId)).value ??
         const ChatWallpaper.defaultWallpaper();
@@ -618,8 +741,6 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       }
     }
 
-    final DateTime now = DateTime.now();
-
     return Scaffold(
       appBar: AppBar(
         centerTitle: false,
@@ -631,26 +752,69 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             currentUserId: currentUserId,
             otherId: otherId,
             isGroup: isGroup,
+            statusLabel: isOtherTyping ? 'Online' : headerSubtitle,
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
             child: Row(
               children: <Widget>[
-                UserAvatar(
-                  userId: otherId,
-                  displayName: widget.title,
-                  isGroup: isGroup,
-                  radius: 18,
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: <Widget>[
+                    UserAvatar(
+                      userId: otherId,
+                      displayName: widget.title,
+                      isGroup: isGroup,
+                      radius: 18,
+                    ),
+                    if (isOtherOnline)
+                      Positioned(
+                        right: -1,
+                        bottom: -1,
+                        child: Container(
+                          width: 11,
+                          height: 11,
+                          decoration: BoxDecoration(
+                            color: Colors.green,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: theme.colorScheme.surface,
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Text(
-                    widget.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        widget.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (headerSubtitle != null)
+                        Text(
+                          headerSubtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: highlightSubtitle
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.onSurfaceVariant,
+                            fontWeight: highlightSubtitle
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ],
@@ -751,7 +915,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                       )
                       .toList();
 
-                  if (visibleMessages.isEmpty) {
+                  if (visibleMessages.isEmpty && !isOtherTyping) {
                     return Center(
                       child: Container(
                         padding: const EdgeInsets.symmetric(
@@ -777,23 +941,30 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                   final List<Message> reversedMessages = visibleMessages
                       .reversed
                       .toList();
+                  final int extraTypingItem = isOtherTyping ? 1 : 0;
+
                   return ListView.builder(
                     reverse: true,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
                       vertical: 12,
                     ),
-                    itemCount: reversedMessages.length,
+                    itemCount: reversedMessages.length + extraTypingItem,
                     itemBuilder: (context, index) {
-                      final Message message = reversedMessages[index];
+                      if (isOtherTyping && index == 0) {
+                        return const TypingIndicatorBubble();
+                      }
+
+                      final int msgIndex = index - extraTypingItem;
+                      final Message message = reversedMessages[msgIndex];
                       final bool isMine = message.senderId == currentUserId;
                       final bool isOldestInList =
-                          index == reversedMessages.length - 1;
+                          msgIndex == reversedMessages.length - 1;
                       final bool showDateSeparator =
                           isOldestInList ||
                           !ChatDateFormatter.isSameCalendarDay(
                             message.sentAt,
-                            reversedMessages[index + 1].sentAt,
+                            reversedMessages[msgIndex + 1].sentAt,
                           );
 
                       final Widget bubble = _SwipeableMessageTile(

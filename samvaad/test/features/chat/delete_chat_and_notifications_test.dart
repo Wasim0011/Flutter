@@ -39,6 +39,17 @@ class _FakeDeleteChatRepository implements ChatRepository {
   final List<String> clearedForCalls = <String>[];
 
   @override
+  Stream<Conversation?> watchConversation(String conversationId) =>
+      Stream<Conversation?>.value(conversation);
+
+  @override
+  Future<Result<void>> setTypingStatus({
+    required String conversationId,
+    required String userId,
+    required bool isTyping,
+  }) async => const Result.success(null);
+
+  @override
   Future<Result<void>> sendImageMessage({
     required String conversationId,
     required String senderId,

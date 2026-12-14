@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+
 import '../../../../core/error/failure.dart';
 import '../../../../core/error/result.dart';
 import '../../domain/entities/conversation.dart';
@@ -55,6 +57,14 @@ class FirestoreChatRepository implements ChatRepository {
   }
 
   @override
+  Stream<Conversation?> watchConversation(String conversationId) {
+    return _conversations.doc(conversationId).snapshots().map((doc) {
+      if (!doc.exists || doc.data() == null) return null;
+      return _conversationFromDoc(doc);
+    });
+  }
+
+  @override
   Stream<List<Message>> watchMessages(String conversationId) {
     return _conversations
         .doc(conversationId)
@@ -98,6 +108,7 @@ class FirestoreChatRepository implements ChatRepository {
                   .where((id) => id != currentUserId)
                   .toList(),
               clearedAtByUser: conv.clearedAtByUser,
+              typingBy: conv.typingBy,
             ),
           );
         }
@@ -327,6 +338,7 @@ class FirestoreChatRepository implements ChatRepository {
       'lastMessagePreview': previewText,
       'lastMessageAt': Timestamp.fromDate(now),
       'hiddenFor': const <String>[],
+      'typingBy.$senderId': FieldValue.delete(),
     };
     for (final String uid in participants) {
       if (uid != senderId) {
@@ -341,6 +353,24 @@ class FirestoreChatRepository implements ChatRepository {
         'lastMessagePreview': previewText,
         'lastMessageAt': Timestamp.fromDate(now),
       }, SetOptions(merge: true));
+    }
+  }
+
+  @override
+  Future<Result<void>> setTypingStatus({
+    required String conversationId,
+    required String userId,
+    required bool isTyping,
+  }) async {
+    try {
+      await _conversations.doc(conversationId).update(<String, Object?>{
+        'typingBy.$userId': isTyping
+            ? Timestamp.fromDate(DateTime.now())
+            : FieldValue.delete(),
+      });
+      return const Result.success(null);
+    } catch (e) {
+      return Result.failure(Failure.unexpected(e.toString()));
     }
   }
 
@@ -409,6 +439,7 @@ class FirestoreChatRepository implements ChatRepository {
         'hiddenFor': FieldValue.arrayUnion(<String>[userId]),
         'clearedAt.$userId': Timestamp.fromDate(now),
         'unreadCounts.$userId': 0,
+        'typingBy.$userId': FieldValue.delete(),
       });
       return const Result.success(null);
     } catch (e) {
@@ -593,6 +624,17 @@ class FirestoreChatRepository implements ChatRepository {
       }
     }
 
+    final Map<String, DateTime> parsedTypingBy = <String, DateTime>{};
+    final Object? rawTyping = data['typingBy'];
+    if (rawTyping is Map) {
+      for (final MapEntry<Object?, Object?> entry in rawTyping.entries) {
+        if (entry.key is String && entry.value is Timestamp) {
+          parsedTypingBy[entry.key! as String] = (entry.value! as Timestamp)
+              .toDate();
+        }
+      }
+    }
+
     return Conversation(
       id: doc.id,
       type: ConversationType.values.firstWhere((t) => t.name == data['type']),
@@ -606,6 +648,7 @@ class FirestoreChatRepository implements ChatRepository {
         data['hiddenFor'] as List? ?? const <String>[],
       ),
       clearedAtByUser: parsedClearedAt,
+      typingBy: parsedTypingBy,
     );
   }
 

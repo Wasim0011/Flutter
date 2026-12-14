@@ -9,6 +9,10 @@ abstract interface class ChatRepository {
   /// deleted by [userId]), ordered by most recent activity first.
   Stream<List<Conversation>> watchConversations(String userId);
 
+  /// Live stream of a single conversation's metadata (typing state,
+  /// clear-chat cutoff, participant list).
+  Stream<Conversation?> watchConversation(String conversationId);
+
   /// Live list of messages in [conversationId], ordered oldest first.
   Stream<List<Message>> watchMessages(String conversationId);
 
@@ -58,6 +62,13 @@ abstract interface class ChatRepository {
   Future<Result<void>> markConversationAsRead({
     required String conversationId,
     required String userId,
+  });
+
+  /// Updates [userId]'s live typing indicator in [conversationId].
+  Future<Result<void>> setTypingStatus({
+    required String conversationId,
+    required String userId,
+    required bool isTyping,
   });
 
   /// Clears message history up to now for [userId] and hides [conversationId]

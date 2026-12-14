@@ -231,6 +231,9 @@ class _ConversationTile extends ConsumerWidget {
     final DateTime? lastActivity = conversation.lastMessageAt;
     final int unreadCount = conversation.unreadCountFor(currentUserId);
     final bool hasUnread = unreadCount > 0;
+    final bool isTyping = conversation
+        .activeTypingUserIds(excludeUserId: currentUserId)
+        .isNotEmpty;
     final Color badgeColor = isDark
         ? const Color(0xFF4FD1C5)
         : AppColors.primary;
@@ -251,10 +254,17 @@ class _ConversationTile extends ConsumerWidget {
         ),
       ),
       subtitle: Text(
-        conversation.lastMessagePreview ?? 'No messages yet',
+        isTyping
+            ? 'typing...'
+            : (conversation.lastMessagePreview ?? 'No messages yet'),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: hasUnread
+        style: isTyping
+            ? theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
+              )
+            : hasUnread
             ? theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurface,
                 fontWeight: FontWeight.w600,

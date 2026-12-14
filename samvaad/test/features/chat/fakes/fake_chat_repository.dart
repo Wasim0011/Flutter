@@ -27,6 +27,49 @@ class FakeChatRepository implements ChatRepository {
   }
 
   @override
+  Stream<Conversation?> watchConversation(String conversationId) {
+    return Stream<Conversation?>.multi((controller) {
+      controller.add(_conversations[conversationId]);
+      final sub = _conversationsController.stream.listen(
+        (_) => controller.add(_conversations[conversationId]),
+      );
+      controller.onCancel = sub.cancel;
+    });
+  }
+
+  @override
+  Future<Result<void>> setTypingStatus({
+    required String conversationId,
+    required String userId,
+    required bool isTyping,
+  }) async {
+    final existing = _conversations[conversationId];
+    if (existing != null) {
+      final nextTyping = <String, DateTime>{...existing.typingBy};
+      if (isTyping) {
+        nextTyping[userId] = DateTime.now();
+      } else {
+        nextTyping.remove(userId);
+      }
+      _conversations[conversationId] = Conversation(
+        id: existing.id,
+        type: existing.type,
+        participantIds: existing.participantIds,
+        createdAt: existing.createdAt,
+        title: existing.title,
+        lastMessagePreview: existing.lastMessagePreview,
+        lastMessageAt: existing.lastMessageAt,
+        unreadCounts: existing.unreadCounts,
+        hiddenFor: existing.hiddenFor,
+        clearedAtByUser: existing.clearedAtByUser,
+        typingBy: nextTyping,
+      );
+      _emitConversations();
+    }
+    return const Result.success(null);
+  }
+
+  @override
   Future<Result<void>> sendImageMessage({
     required String conversationId,
     required String senderId,
