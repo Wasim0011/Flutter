@@ -27,6 +27,57 @@ class FakeChatRepository implements ChatRepository {
   }
 
   @override
+  Future<Result<void>> sendAudioMessage({
+    required String conversationId,
+    required String senderId,
+    required Uint8List audioBytes,
+    required String fileName,
+    required int durationMs,
+    String transcript = '',
+    String? replyToMessageId,
+    String? replyToSenderId,
+    String? replyToText,
+  }) async {
+    final String trimmedTranscript = transcript.trim();
+    final message = Message(
+      id: _nextId(),
+      conversationId: conversationId,
+      senderId: senderId,
+      text: trimmedTranscript,
+      sentAt: DateTime.now(),
+      type: MessageType.audio,
+      audioUrl: 'https://example.com/fake_$fileName',
+      audioDurationMs: durationMs,
+      replyToMessageId: replyToMessageId,
+      replyToSenderId: replyToSenderId,
+      replyToText: replyToText,
+    );
+    _messages.putIfAbsent(conversationId, () => []).add(message);
+    _emitMessages(conversationId);
+
+    final existing = _conversations[conversationId];
+    if (existing != null) {
+      _conversations[conversationId] = Conversation(
+        id: existing.id,
+        type: existing.type,
+        participantIds: existing.participantIds,
+        createdAt: existing.createdAt,
+        title: existing.title,
+        lastMessagePreview: trimmedTranscript.isNotEmpty
+            ? '🎤 $trimmedTranscript'
+            : '🎤 Voice message',
+        lastMessageAt: message.sentAt,
+        unreadCounts: existing.unreadCounts,
+        hiddenFor: const <String>[],
+        clearedAtByUser: existing.clearedAtByUser,
+      );
+      _emitConversations();
+    }
+
+    return const Result.success(null);
+  }
+
+  @override
   Stream<Conversation?> watchConversation(String conversationId) {
     return Stream<Conversation?>.multi((controller) {
       controller.add(_conversations[conversationId]);

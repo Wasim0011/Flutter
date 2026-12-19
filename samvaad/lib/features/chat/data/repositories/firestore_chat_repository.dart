@@ -1,9 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
-
 import '../../../../core/error/failure.dart';
 import '../../../../core/error/result.dart';
 import '../../domain/entities/conversation.dart';
@@ -283,12 +281,71 @@ class FirestoreChatRepository implements ChatRepository {
     }
   }
 
+  @override
+  Future<Result<void>> sendAudioMessage({
+    required String conversationId,
+    required String senderId,
+    required Uint8List audioBytes,
+    required String fileName,
+    required int durationMs,
+    String transcript = '',
+    String? replyToMessageId,
+    String? replyToSenderId,
+    String? replyToText,
+  }) async {
+    try {
+      final String sanitizedName = fileName.replaceAll(
+        RegExp(r'[^a-zA-Z0-9._-]'),
+        '_',
+      );
+      final String storagePath =
+          'chat_media/$conversationId/${senderId}_${DateTime.now().millisecondsSinceEpoch}_$sanitizedName';
+      final Reference storageRef = _storage.ref().child(storagePath);
+
+      await storageRef.putData(
+        audioBytes,
+        SettableMetadata(contentType: _inferAudioMimeType(sanitizedName)),
+      );
+      final String downloadUrl = await storageRef.getDownloadURL();
+
+      final String trimmedTranscript = transcript.trim();
+      final String preview = trimmedTranscript.isNotEmpty
+          ? '🎤 $trimmedTranscript'
+          : '🎤 Voice message';
+
+      await _writeMessageDocument(
+        conversationId: conversationId,
+        senderId: senderId,
+        text: trimmedTranscript,
+        type: MessageType.audio,
+        audioUrl: downloadUrl,
+        audioDurationMs: durationMs,
+        previewText: preview,
+        replyToMessageId: replyToMessageId,
+        replyToSenderId: replyToSenderId,
+        replyToText: replyToText,
+      );
+      return const Result.success(null);
+    } catch (e) {
+      return Result.failure(Failure.unexpected(e.toString()));
+    }
+  }
+
   String _inferImageMimeType(String fileName) {
     final String lower = fileName.toLowerCase();
     if (lower.endsWith('.png')) return 'image/png';
     if (lower.endsWith('.webp')) return 'image/webp';
     if (lower.endsWith('.gif')) return 'image/gif';
     return 'image/jpeg';
+  }
+
+  String _inferAudioMimeType(String fileName) {
+    final String lower = fileName.toLowerCase();
+    if (lower.endsWith('.aac')) return 'audio/aac';
+    if (lower.endsWith('.ogg') || lower.endsWith('.opus')) return 'audio/ogg';
+    if (lower.endsWith('.wav')) return 'audio/wav';
+    if (lower.endsWith('.webm')) return 'audio/webm';
+    return 'audio/mp4';
   }
 
   Future<void> _writeMessageDocument({
@@ -298,6 +355,8 @@ class FirestoreChatRepository implements ChatRepository {
     required MessageType type,
     required String previewText,
     String? imageUrl,
+    String? audioUrl,
+    int? audioDurationMs,
     String? replyToMessageId,
     String? replyToSenderId,
     String? replyToText,
@@ -320,6 +379,8 @@ class FirestoreChatRepository implements ChatRepository {
       'sentAt': Timestamp.fromDate(now),
       'type': type.name,
       'imageUrl': ?imageUrl,
+      'audioUrl': ?audioUrl,
+      'audioDurationMs': ?audioDurationMs,
       'deliveredTo': const <String>[],
       'readBy': const <String>[],
       'reactions': const <String, String>{},
@@ -539,6 +600,8 @@ class FirestoreChatRepository implements ChatRepository {
             'deletedForEveryone': true,
             'text': '',
             'imageUrl': null,
+            'audioUrl': null,
+            'audioDurationMs': null,
             'reactions': const <String, String>{},
           });
 
@@ -675,6 +738,8 @@ class FirestoreChatRepository implements ChatRepository {
         orElse: () => MessageType.text,
       ),
       imageUrl: data['imageUrl'] as String?,
+      audioUrl: data['audioUrl'] as String?,
+      audioDurationMs: (data['audioDurationMs'] as num?)?.toInt(),
       deliveredTo: List<String>.from(
         data['deliveredTo'] as List? ?? const <String>[],
       ),

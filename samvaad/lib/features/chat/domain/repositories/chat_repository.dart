@@ -57,6 +57,21 @@ abstract interface class ChatRepository {
     String? replyToText,
   });
 
+  /// Uploads [audioBytes] to cloud storage and sends a voice message with
+  /// [durationMs] and an optional accessibility [transcript] into
+  /// [conversationId].
+  Future<Result<void>> sendAudioMessage({
+    required String conversationId,
+    required String senderId,
+    required Uint8List audioBytes,
+    required String fileName,
+    required int durationMs,
+    String transcript = '',
+    String? replyToMessageId,
+    String? replyToSenderId,
+    String? replyToText,
+  });
+
   /// Marks unread messages in [conversationId] as delivered and read by
   /// [userId], and resets [userId]'s unread counter to zero.
   Future<Result<void>> markConversationAsRead({

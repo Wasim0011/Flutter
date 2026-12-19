@@ -43,6 +43,19 @@ class _FakeReceiptChatRepository implements ChatRepository {
   final List<String> markedReadCalls = <String>[];
 
   @override
+  Future<Result<void>> sendAudioMessage({
+    required String conversationId,
+    required String senderId,
+    required Uint8List audioBytes,
+    required String fileName,
+    required int durationMs,
+    String transcript = '',
+    String? replyToMessageId,
+    String? replyToSenderId,
+    String? replyToText,
+  }) async => const Result.success(null);
+
+  @override
   Stream<Conversation?> watchConversation(String conversationId) =>
       Stream<Conversation?>.value(conversation);
 

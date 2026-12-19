@@ -17,6 +17,7 @@ import '../../../auth/presentation/controllers/onboarding_controller.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../auth/presentation/providers/profile_photo_providers.dart';
 import '../../../calling/presentation/providers/call_providers.dart';
+import '../../data/services/voice_recorder_service.dart';
 import '../../domain/entities/chat_wallpaper.dart';
 import '../../domain/entities/conversation.dart';
 import '../../domain/entities/message.dart';
@@ -31,6 +32,8 @@ import '../widgets/image_send_preview_dialog.dart';
 import '../widgets/message_action_sheet.dart';
 import '../widgets/message_status_icon.dart';
 import '../widgets/typing_indicator_bubble.dart';
+import '../widgets/voice_message_player.dart';
+import '../widgets/voice_recorder_bar.dart';
 
 final conversationDetailsProvider = StreamProvider.autoDispose
     .family<Conversation?, String>((ref, conversationId) {
@@ -45,12 +48,16 @@ class ConversationPage extends ConsumerStatefulWidget {
     required this.conversationId,
     required this.title,
     this.imagePicker,
+    this.voiceRecorder,
+    this.voicePlaybackFactory,
     super.key,
   });
 
   final String conversationId;
   final String title;
   final ImagePicker? imagePicker;
+  final VoiceRecorderService? voiceRecorder;
+  final VoicePlaybackController Function(Message message)? voicePlaybackFactory;
 
   @override
   ConsumerState<ConversationPage> createState() => _ConversationPageState();
@@ -60,11 +67,16 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   final TextEditingController _textController = TextEditingController();
   final FocusNode _inputFocusNode = FocusNode();
   late final ImagePicker _picker;
+  late final VoiceRecorderService _voiceRecorder;
+  late final bool _ownsVoiceRecorder;
   late final ChatRepository _chatRepository;
   late final ActiveConversationNotifier _activeConversationNotifier;
 
   Timer? _midnightTimer;
   Timer? _typingIdleTimer;
+  Timer? _recordingTicker;
+  StreamSubscription<String>? _liveTranscriptSub;
+  StreamSubscription<double>? _amplitudeSub;
   DateTime? _lastTypingSentAt;
   bool _isCurrentlyTyping = false;
   String? _cachedUserId;
@@ -73,15 +85,36 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   Message? _replyingTo;
   bool _isSending = false;
   bool _isUploadingMedia = false;
+  bool _hasComposerText = false;
+
+  bool _isRecordingVoice = false;
+  Duration _recordingElapsed = Duration.zero;
+  double _recordingAmplitude = 0.0;
+  String _liveVoiceTranscript = '';
+  RecordedVoiceNote? _pendingVoiceNote;
 
   @override
   void initState() {
     super.initState();
     _picker = widget.imagePicker ?? ImagePicker();
+    _ownsVoiceRecorder = widget.voiceRecorder == null;
+    _voiceRecorder = widget.voiceRecorder ?? DeviceVoiceRecorderService();
     _chatRepository = ref.read(chatRepositoryProvider);
     _activeConversationNotifier = ref.read(
       activeConversationIdProvider.notifier,
     );
+    _liveTranscriptSub = _voiceRecorder.liveTranscriptStream.listen((text) {
+      if (!mounted) return;
+      setState(() {
+        _liveVoiceTranscript = text;
+      });
+    });
+    _amplitudeSub = _voiceRecorder.amplitudeStream.listen((level) {
+      if (!mounted) return;
+      setState(() {
+        _recordingAmplitude = level;
+      });
+    });
     _textController.addListener(_onComposerTextChanged);
     _scheduleMidnightRefresh();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -96,10 +129,16 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   }
 
   void _onComposerTextChanged() {
+    final bool hasText = _textController.text.trim().isNotEmpty;
+    if (hasText != _hasComposerText) {
+      setState(() {
+        _hasComposerText = hasText;
+      });
+    }
+
     final String? userId = _cachedUserId;
     if (userId == null) return;
 
-    final bool hasText = _textController.text.trim().isNotEmpty;
     if (!hasText) {
       _clearTypingIndicator(userId);
       return;
@@ -175,6 +214,12 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     _activeConversationNotifier.setActive(null);
     _midnightTimer?.cancel();
     _typingIdleTimer?.cancel();
+    _recordingTicker?.cancel();
+    _liveTranscriptSub?.cancel();
+    _amplitudeSub?.cancel();
+    if (_ownsVoiceRecorder) {
+      unawaited(_voiceRecorder.dispose());
+    }
     final String? uid = _cachedUserId;
     if (_isCurrentlyTyping && uid != null) {
       unawaited(
@@ -234,6 +279,118 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Couldn\'t send: ${failure.message}')),
+        );
+      },
+    );
+  }
+
+  Future<void> _startVoiceRecording() async {
+    if (_isRecordingVoice || _isUploadingMedia) return;
+    try {
+      final bool started = await _voiceRecorder.startRecording();
+      if (!mounted) return;
+      if (!started) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Microphone permission is required for voice notes.'),
+          ),
+        );
+        return;
+      }
+
+      unawaited(HapticFeedback.mediumImpact());
+      _recordingTicker?.cancel();
+      setState(() {
+        _isRecordingVoice = true;
+        _recordingElapsed = Duration.zero;
+        _recordingAmplitude = 0.0;
+        _liveVoiceTranscript = '';
+        _pendingVoiceNote = null;
+      });
+      _recordingTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted || !_isRecordingVoice) return;
+        setState(() {
+          _recordingElapsed += const Duration(seconds: 1);
+        });
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Couldn\'t start recording: $e')));
+    }
+  }
+
+  Future<void> _cancelVoiceRecording() async {
+    _recordingTicker?.cancel();
+    _recordingTicker = null;
+    await _voiceRecorder.cancelRecording();
+    if (!mounted) return;
+    setState(() {
+      _isRecordingVoice = false;
+      _recordingElapsed = Duration.zero;
+      _recordingAmplitude = 0.0;
+      _liveVoiceTranscript = '';
+      _pendingVoiceNote = null;
+    });
+  }
+
+  Future<void> _stopAndReviewVoiceRecording() async {
+    _recordingTicker?.cancel();
+    _recordingTicker = null;
+    final RecordedVoiceNote? note = await _voiceRecorder.stopRecording();
+    if (!mounted) return;
+    setState(() {
+      _isRecordingVoice = false;
+      _recordingElapsed = Duration.zero;
+      _recordingAmplitude = 0.0;
+      _pendingVoiceNote = note;
+    });
+    if (note == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Couldn\'t capture audio. Please try recording again.'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _sendVoiceNote({
+    required String currentUserId,
+    required RecordedVoiceNote note,
+    required String caption,
+  }) async {
+    final Message? replyTarget = _replyingTo;
+    setState(() {
+      _replyingTo = null;
+      _pendingVoiceNote = null;
+      _isUploadingMedia = true;
+    });
+
+    final result = await _chatRepository.sendAudioMessage(
+      conversationId: widget.conversationId,
+      senderId: currentUserId,
+      audioBytes: note.bytes,
+      fileName: note.fileName,
+      durationMs: note.duration.inMilliseconds,
+      transcript: caption,
+      replyToMessageId: replyTarget?.id,
+      replyToSenderId: replyTarget?.senderId,
+      replyToText: replyTarget?.previewLabel,
+    );
+
+    if (!mounted) return;
+    setState(() {
+      _isUploadingMedia = false;
+    });
+
+    result.fold(
+      onSuccess: (_) {},
+      onFailure: (failure) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Couldn\'t send voice note: ${failure.message}'),
+          ),
         );
       },
     );
@@ -984,6 +1141,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                             message.replyToSenderId,
                             currentUserId,
                           ),
+                          voicePlaybackController: widget.voicePlaybackFactory
+                              ?.call(message),
                           onLongPress: () => showMessageActionSheet(
                             context: context,
                             message: message,
@@ -1056,67 +1215,99 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                         quotedText: _replyingTo!.previewLabel,
                         onCancel: () => setState(() => _replyingTo = null),
                       ),
-                    Row(
-                      children: <Widget>[
-                        Semantics(
-                          button: true,
-                          label: 'Attach photo',
-                          enabled: !_isUploadingMedia,
-                          child: IconButton(
-                            onPressed: _isUploadingMedia
-                                ? null
-                                : () => _showAttachmentPicker(currentUserId),
-                            icon: const Icon(
-                              Icons.add_photo_alternate_outlined,
-                            ),
-                            tooltip: 'Attach photo',
-                          ),
+                    if (_isRecordingVoice)
+                      ActiveVoiceRecordingBar(
+                        elapsed: _recordingElapsed,
+                        amplitude: _recordingAmplitude,
+                        liveTranscript: _liveVoiceTranscript,
+                        onCancel: _cancelVoiceRecording,
+                        onStopAndReview: _stopAndReviewVoiceRecording,
+                      )
+                    else if (_pendingVoiceNote != null)
+                      VoiceNoteReviewBar(
+                        note: _pendingVoiceNote!,
+                        isSending: _isUploadingMedia,
+                        onDiscard: () =>
+                            setState(() => _pendingVoiceNote = null),
+                        onSend: (caption) => _sendVoiceNote(
+                          currentUserId: currentUserId,
+                          note: _pendingVoiceNote!,
+                          caption: caption,
                         ),
-                        Expanded(
-                          child: TextField(
-                            controller: _textController,
-                            focusNode: _inputFocusNode,
-                            minLines: 1,
-                            maxLines: 4,
-                            textCapitalization: TextCapitalization.sentences,
-                            decoration: InputDecoration(
-                              hintText: 'Message',
-                              filled: true,
-                              fillColor: theme.colorScheme.surface.withValues(
-                                alpha: 0.94,
+                      )
+                    else
+                      Row(
+                        children: <Widget>[
+                          Semantics(
+                            button: true,
+                            label: 'Attach photo',
+                            enabled: !_isUploadingMedia,
+                            child: IconButton(
+                              onPressed: _isUploadingMedia
+                                  ? null
+                                  : () => _showAttachmentPicker(currentUserId),
+                              icon: const Icon(
+                                Icons.add_photo_alternate_outlined,
                               ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(24),
-                                borderSide: BorderSide(
-                                  color: theme.colorScheme.outlineVariant
-                                      .withValues(alpha: 0.35),
+                              tooltip: 'Attach photo',
+                            ),
+                          ),
+                          Expanded(
+                            child: TextField(
+                              controller: _textController,
+                              focusNode: _inputFocusNode,
+                              minLines: 1,
+                              maxLines: 4,
+                              textCapitalization: TextCapitalization.sentences,
+                              decoration: InputDecoration(
+                                hintText: 'Message',
+                                filled: true,
+                                fillColor: theme.colorScheme.surface.withValues(
+                                  alpha: 0.94,
+                                ),
+                                suffixIcon: _hasComposerText
+                                    ? null
+                                    : IconButton(
+                                        onPressed: _isUploadingMedia
+                                            ? null
+                                            : _startVoiceRecording,
+                                        icon: const Icon(
+                                          Icons.mic_none_rounded,
+                                        ),
+                                        tooltip: 'Record voice message',
+                                      ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(24),
+                                  borderSide: BorderSide(
+                                    color: theme.colorScheme.outlineVariant
+                                        .withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(24),
+                                  borderSide: BorderSide(
+                                    color: theme.colorScheme.outlineVariant
+                                        .withValues(alpha: 0.35),
+                                  ),
                                 ),
                               ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(24),
-                                borderSide: BorderSide(
-                                  color: theme.colorScheme.outlineVariant
-                                      .withValues(alpha: 0.35),
-                                ),
-                              ),
+                              onSubmitted: (_) => _send(currentUserId),
                             ),
-                            onSubmitted: (_) => _send(currentUserId),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Semantics(
-                          button: true,
-                          label: 'Send message',
-                          enabled: !_isSending,
-                          child: IconButton.filled(
-                            onPressed: _isSending
-                                ? null
-                                : () => _send(currentUserId),
-                            icon: const Icon(Icons.send),
+                          const SizedBox(width: 8),
+                          Semantics(
+                            button: true,
+                            label: 'Send message',
+                            enabled: !_isSending,
+                            child: IconButton.filled(
+                              onPressed: _isSending
+                                  ? null
+                                  : () => _send(currentUserId),
+                              icon: const Icon(Icons.send),
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
+                        ],
+                      ),
                   ],
                 ),
               ),
@@ -1325,6 +1516,7 @@ class _MessageBubble extends StatelessWidget {
     required this.replySenderLabel,
     required this.onLongPress,
     required this.onTapReactionChip,
+    this.voicePlaybackController,
   });
 
   final Message message;
@@ -1336,6 +1528,7 @@ class _MessageBubble extends StatelessWidget {
   final String replySenderLabel;
   final VoidCallback onLongPress;
   final ValueChanged<String> onTapReactionChip;
+  final VoicePlaybackController? voicePlaybackController;
 
   @override
   Widget build(BuildContext context) {
@@ -1352,6 +1545,7 @@ class _MessageBubble extends StatelessWidget {
 
     final bool isDeleted = message.deletedForEveryone;
     final bool showImage = !isDeleted && message.isImage;
+    final bool showAudio = !isDeleted && message.isAudio;
     final Map<String, int> reactionCounts = isDeleted
         ? const <String, int>{}
         : message.reactionCounts;
@@ -1380,6 +1574,7 @@ class _MessageBubble extends StatelessWidget {
                 ),
                 constraints: BoxConstraints(
                   maxWidth: MediaQuery.of(context).size.width * 0.78,
+                  minWidth: showAudio ? 230 : 0,
                 ),
                 decoration: BoxDecoration(
                   color: bubbleColor,
@@ -1469,6 +1664,15 @@ class _MessageBubble extends StatelessWidget {
                             ),
                           ),
                         ],
+                      )
+                    else if (showAudio)
+                      VoiceMessagePlayer(
+                        audioUrl: message.audioUrl!,
+                        initialDuration: message.audioDuration,
+                        foregroundColor: textColor,
+                        accentColor: theme.colorScheme.primary,
+                        transcript: message.text,
+                        controller: voicePlaybackController,
                       )
                     else ...<Widget>[
                       if (showImage)

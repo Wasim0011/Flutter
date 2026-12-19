@@ -20,6 +20,8 @@ class Message {
     required this.sentAt,
     this.type = MessageType.text,
     this.imageUrl,
+    this.audioUrl,
+    this.audioDurationMs,
     this.deliveredTo = const <String>[],
     this.readBy = const <String>[],
     this.replyToMessageId,
@@ -39,6 +41,12 @@ class Message {
 
   /// Download URL when [type] is [MessageType.image].
   final String? imageUrl;
+
+  /// Download URL when [type] is [MessageType.audio].
+  final String? audioUrl;
+
+  /// Audio clip length in milliseconds when [type] is [MessageType.audio].
+  final int? audioDurationMs;
 
   /// User IDs of recipients whose devices have received this message.
   final List<String> deliveredTo;
@@ -63,6 +71,11 @@ class Message {
   bool get isImage =>
       type == MessageType.image && imageUrl != null && imageUrl!.isNotEmpty;
 
+  bool get isAudio =>
+      type == MessageType.audio && audioUrl != null && audioUrl!.isNotEmpty;
+
+  Duration get audioDuration => Duration(milliseconds: audioDurationMs ?? 0);
+
   bool get hasReply =>
       replyToMessageId != null &&
       replyToText != null &&
@@ -76,6 +89,10 @@ class Message {
     if (isImage) {
       final String caption = text.trim();
       return caption.isNotEmpty ? '📷 $caption' : '📷 Photo';
+    }
+    if (isAudio) {
+      final String transcript = text.trim();
+      return transcript.isNotEmpty ? '🎤 $transcript' : '🎤 Voice message';
     }
     return text;
   }
@@ -121,6 +138,8 @@ class Message {
           other.sentAt == sentAt &&
           other.type == type &&
           other.imageUrl == imageUrl &&
+          other.audioUrl == audioUrl &&
+          other.audioDurationMs == audioDurationMs &&
           _listEquals(other.deliveredTo, deliveredTo) &&
           _listEquals(other.readBy, readBy) &&
           other.replyToMessageId == replyToMessageId &&
@@ -139,6 +158,8 @@ class Message {
     sentAt,
     type,
     imageUrl,
+    audioUrl,
+    audioDurationMs,
     Object.hashAll(deliveredTo),
     Object.hashAll(readBy),
     replyToMessageId,
@@ -156,7 +177,7 @@ class Message {
       'Message(id: $id, senderId: $senderId, type: $type, text: $text, sentAt: $sentAt)';
 }
 
-enum MessageType { text, image }
+enum MessageType { text, image, audio }
 
 bool _listEquals(List<String> a, List<String> b) {
   if (a.length != b.length) return false;
