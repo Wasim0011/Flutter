@@ -1,3 +1,5 @@
+const { onTaskDispatched } = require("firebase-functions/v2/tasks");
+const { getFunctions } = require("firebase-admin/functions");
 const admin = require("firebase-admin");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const {
@@ -86,6 +88,28 @@ exports.generateLiveKitToken = onCall(
       throw new HttpsError("invalid-argument", "roomName is required.");
     }
 
+    const db = admin.firestore();
+    const callSnap = await db.collection("calls").doc(roomName).get();
+    if (!callSnap.exists) {
+      throw new HttpsError("not-found", "Call not found.");
+    }
+    const callData = callSnap.data() || {};
+    const participantIds = Array.isArray(callData.participantIds)
+      ? callData.participantIds
+      : [];
+    if (!participantIds.includes(request.auth.uid)) {
+      throw new HttpsError(
+        "permission-denied",
+        "You are not a participant in this call."
+      );
+    }
+    if (callData.status !== "ringing" && callData.status !== "active") {
+      throw new HttpsError(
+        "failed-precondition",
+        "This call is no longer active."
+      );
+    }
+
     const token = new AccessToken(apiKey, apiSecret, {
       identity: request.auth.uid,
     });
@@ -136,7 +160,16 @@ exports.sendMessageNotification = onDocumentCreated(
         ? convData.title.trim()
         : "Group";
 
-    const previewText = rawText || "Sent a message";
+    let previewText = rawText;
+    if (!previewText) {
+      if (messageData.type === "image") {
+        previewText = "📷 Photo";
+      } else if (messageData.type === "audio") {
+        previewText = "🎤 Voice message";
+      } else {
+        previewText = "Sent a message";
+      }
+    }
     const notificationTitle = isGroup ? groupTitle : senderName;
     const notificationBody = isGroup ? `${senderName}: ${previewText}` : previewText;
     const chatTitleForTap = isGroup ? groupTitle : senderName;
@@ -181,6 +214,36 @@ exports.sendMessageNotification = onDocumentCreated(
   }
 );
 
+exports.expireRingingCall = onTaskDispatched(
+  {
+    region: "us-central1",
+    retryConfig: {
+      maxAttempts: 3,
+      minBackoffSeconds: 10,
+    },
+    rateLimits: {
+      maxConcurrentDispatches: 10,
+    },
+  },
+  async (req) => {
+    const callId = req.data && req.data.callId;
+    if (!callId || typeof callId !== "string") return;
+
+    const db = admin.firestore();
+    const docRef = db.collection("calls").doc(callId);
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(docRef);
+      if (!snap.exists) return;
+      const data = snap.data() || {};
+      if (data.status !== "ringing") return;
+      tx.update(docRef, {
+        status: "missed",
+        endedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    });
+  }
+);
+
 exports.handleCallWrite = onDocumentWritten(
   "calls/{callId}",
   async (event) => {
@@ -218,53 +281,64 @@ exports.handleCallWrite = onDocumentWritten(
         ? callerData.displayName.trim()
         : "Samvaad user";
 
-    // 1. Incoming call push (data-only on Android so background handler rings).
-    if (status === "ringing" && calleeIds.length > 0) {
-      try {
-        const tokenToUserIds = await collectTokensForUsers(db, calleeIds);
-        const tokens = Array.from(tokenToUserIds.keys());
-        if (tokens.length > 0) {
-          const response = await admin.messaging().sendEachForMulticast({
-            tokens,
-            data: {
-              type: "incoming_call",
-              callId,
-              roomName,
-              callerId,
-              callerName,
-              callType,
-              conversationId,
-              participantIds: JSON.stringify(participantIds),
-            },
-            android: {
-              priority: "high",
-              ttl: 45000,
-            },
-            apns: {
-              headers: {
-                "apns-priority": "10",
-                "apns-expiration": String(Math.floor(Date.now() / 1000) + 45),
-              },
-              payload: {
-                aps: {
-                  alert: {
-                    title: callerName,
-                    body:
-                      callType === "voice"
-                        ? "Incoming voice call"
-                        : "Incoming video call",
+    // 1. Incoming call push (data-only on Android so background handler rings)
+        //    + 45s server-side stale-ring expiry task.
+        if (status === "ringing") {
+          try {
+            await getFunctions()
+              .taskQueue("locations/us-central1/functions/expireRingingCall")
+              .enqueue({ callId }, { scheduleDelaySeconds: 45 });
+          } catch (err) {
+            console.error("Failed to enqueue expireRingingCall:", err);
+          }
+
+          if (calleeIds.length > 0) {
+            try {
+              const tokenToUserIds = await collectTokensForUsers(db, calleeIds);
+              const tokens = Array.from(tokenToUserIds.keys());
+              if (tokens.length > 0) {
+                const response = await admin.messaging().sendEachForMulticast({
+                  tokens,
+                  data: {
+                    type: "incoming_call",
+                    callId,
+                    roomName,
+                    callerId,
+                    callerName,
+                    callType,
+                    conversationId,
+                    participantIds: JSON.stringify(participantIds),
                   },
-                  sound: "default",
-                },
-              },
-            },
-          });
-          await cleanupStaleTokens(db, tokens, tokenToUserIds, response);
+                  android: {
+                    priority: "high",
+                    ttl: 45000,
+                  },
+                  apns: {
+                    headers: {
+                      "apns-priority": "10",
+                      "apns-expiration": String(Math.floor(Date.now() / 1000) + 45),
+                    },
+                    payload: {
+                      aps: {
+                        alert: {
+                          title: callerName,
+                          body:
+                            callType === "voice"
+                              ? "Incoming voice call"
+                              : "Incoming video call",
+                        },
+                        sound: "default",
+                      },
+                    },
+                  },
+                });
+                await cleanupStaleTokens(db, tokens, tokenToUserIds, response);
+              }
+            } catch (err) {
+              console.error("incoming_call push failed:", err);
+            }
+          }
         }
-      } catch (err) {
-        console.error("incoming_call push failed:", err);
-      }
-    }
 
     // 2. Dismiss ringing notification when call leaves ringing state.
     if (prevStatus === "ringing" && status !== "ringing" && calleeIds.length > 0) {

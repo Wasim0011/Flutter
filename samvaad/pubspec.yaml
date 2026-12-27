@@ -17,7 +17,7 @@ dependencies:
   firebase_core_platform_interface: ^8.1.1
   firebase_auth: ^6.6.1
   cloud_firestore: ^6.9.0
-  livekit_client: ^2.13.0
+  livekit_client: 2.13.2 # Pin exact (no ^) until livekit/client-sdk-flutter#1319 is fixed
   cloud_functions: ^6.5.0
   permission_handler: ^13.0.2
   speech_to_text: ^7.5.0
