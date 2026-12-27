@@ -8,24 +8,12 @@ part of 'caption_controller.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// Whether captions are currently shown. Call screens set an initial
-/// default based on communicationPreference, but this is a plain
-/// toggle from that point on — any user can turn captions on/off
-/// regardless of their stated preference.
 
 @ProviderFor(CaptionsEnabled)
 final captionsEnabledProvider = CaptionsEnabledProvider._();
 
-/// Whether captions are currently shown. Call screens set an initial
-/// default based on communicationPreference, but this is a plain
-/// toggle from that point on — any user can turn captions on/off
-/// regardless of their stated preference.
 final class CaptionsEnabledProvider
     extends $NotifierProvider<CaptionsEnabled, bool> {
-  /// Whether captions are currently shown. Call screens set an initial
-  /// default based on communicationPreference, but this is a plain
-  /// toggle from that point on — any user can turn captions on/off
-  /// regardless of their stated preference.
   CaptionsEnabledProvider._()
     : super(
         from: null,
@@ -55,11 +43,6 @@ final class CaptionsEnabledProvider
 
 String _$captionsEnabledHash() => r'89c2a90772250c3c13bc7f0e9b925a85a506b2ae';
 
-/// Whether captions are currently shown. Call screens set an initial
-/// default based on communicationPreference, but this is a plain
-/// toggle from that point on — any user can turn captions on/off
-/// regardless of their stated preference.
-
 abstract class _$CaptionsEnabled extends $Notifier<bool> {
   bool build();
   @$mustCallSuper
@@ -78,21 +61,11 @@ abstract class _$CaptionsEnabled extends $Notifier<bool> {
   }
 }
 
-/// Latest caption line per participant, keyed by participant identity.
-/// Updated from both our own speech recognition and data messages
-/// received from remote participants over the LiveKit room.
-
 @ProviderFor(CaptionFeed)
 final captionFeedProvider = CaptionFeedProvider._();
 
-/// Latest caption line per participant, keyed by participant identity.
-/// Updated from both our own speech recognition and data messages
-/// received from remote participants over the LiveKit room.
 final class CaptionFeedProvider
     extends $NotifierProvider<CaptionFeed, Map<String, CaptionLine>> {
-  /// Latest caption line per participant, keyed by participant identity.
-  /// Updated from both our own speech recognition and data messages
-  /// received from remote participants over the LiveKit room.
   CaptionFeedProvider._()
     : super(
         from: null,
@@ -121,10 +94,6 @@ final class CaptionFeedProvider
 }
 
 String _$captionFeedHash() => r'1079efc4193eb3eb23209eacbf175eac7338c755';
-
-/// Latest caption line per participant, keyed by participant identity.
-/// Updated from both our own speech recognition and data messages
-/// received from remote participants over the LiveKit room.
 
 abstract class _$CaptionFeed extends $Notifier<Map<String, CaptionLine>> {
   Map<String, CaptionLine> build();

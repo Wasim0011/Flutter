@@ -7,25 +7,41 @@ if (!admin.apps.length) {
   admin.initializeApp();
 }
 
-const LIVEKIT_API_KEY = process.env.LIVEKIT_API_KEY;
-const LIVEKIT_API_SECRET = process.env.LIVEKIT_API_SECRET;
-
 exports.generateLiveKitToken = onCall(
-  { secrets: ["LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"] },
+  {
+      invoker: "public",
+      secrets: ["LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"],
+    },
   async (request) => {
     if (!request.auth) {
       throw new HttpsError("unauthenticated", "Must be signed in.");
     }
 
-    const { roomName } = request.data;
-    if (!roomName || typeof roomName !== "string") {
+    const apiKey = process.env.LIVEKIT_API_KEY;
+    const apiSecret = process.env.LIVEKIT_API_SECRET;
+    if (!apiKey || !apiSecret) {
+      throw new HttpsError(
+        "failed-precondition",
+        "LiveKit credentials are not configured."
+      );
+    }
+
+    const rawRoomName = request.data && request.data.roomName;
+    const roomName = typeof rawRoomName === "string" ? rawRoomName.trim() : "";
+    if (!roomName) {
       throw new HttpsError("invalid-argument", "roomName is required.");
     }
 
-    const token = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
+    const token = new AccessToken(apiKey, apiSecret, {
       identity: request.auth.uid,
     });
-    token.addGrant({ roomJoin: true, room: roomName });
+    token.addGrant({
+      roomJoin: true,
+      room: roomName,
+      canPublish: true,
+      canSubscribe: true,
+      canPublishData: true,
+    });
 
     return { token: await token.toJwt() };
   }

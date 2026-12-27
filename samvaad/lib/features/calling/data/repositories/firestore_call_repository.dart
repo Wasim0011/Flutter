@@ -6,27 +6,28 @@ import '../../../../core/error/result.dart';
 import '../../domain/entities/call.dart';
 import '../../domain/repositories/call_repository.dart';
 
+typedef _JsonMap = Map<String, dynamic>;
+
 class FirestoreCallRepository implements CallRepository {
   FirestoreCallRepository({
     FirebaseFirestore? firestore,
     FirebaseFunctions? functions,
   }) : _firestore = firestore ?? FirebaseFirestore.instance,
-       _functions = functions ?? FirebaseFunctions.instance;
+        _functions = functions ?? FirebaseFunctions.instance;
 
   final FirebaseFirestore _firestore;
   final FirebaseFunctions _functions;
 
-  CollectionReference<Map<String, dynamic>> get _calls =>
-      _firestore.collection('calls');
+  CollectionReference<_JsonMap> get _calls => _firestore.collection('calls');
 
   @override
   Future<Result<Call>> startCall({
     required String callerId,
     required List<String> calleeIds,
     String? conversationId,
+    CallType callType = CallType.video,
   }) async {
     try {
-      final DateTime now = DateTime.now();
       final List<String> participantIds = [callerId, ...calleeIds];
       final docRef = _calls.doc();
       final String roomName = docRef.id;
@@ -36,7 +37,8 @@ class FirestoreCallRepository implements CallRepository {
         'callerId': callerId,
         'participantIds': participantIds,
         'status': CallStatus.ringing.name,
-        'createdAt': Timestamp.fromDate(now),
+        'callType': callType.name,
+        'createdAt': FieldValue.serverTimestamp(),
         'conversationId': conversationId,
       });
 
@@ -47,7 +49,8 @@ class FirestoreCallRepository implements CallRepository {
           callerId: callerId,
           participantIds: participantIds,
           status: CallStatus.ringing,
-          createdAt: now,
+          callType: callType,
+          createdAt: DateTime.now(),
           conversationId: conversationId,
         ),
       );
@@ -62,9 +65,25 @@ class FirestoreCallRepository implements CallRepository {
     required String userId,
   }) async {
     try {
-      await _calls.doc(callId).set({
-        'status': CallStatus.active.name,
-      }, SetOptions(merge: true));
+      final docRef = _calls.doc(callId);
+      final String? error = await _firestore.runTransaction<String?>((tx) async {
+        final snap = await tx.get(docRef);
+        final data = snap.data();
+        if (data == null) return 'Call not found.';
+
+        final String? status = data['status'] as String?;
+        if (status == CallStatus.ringing.name) {
+          tx.update(docRef, {
+            'status': CallStatus.active.name,
+            'answeredAt': FieldValue.serverTimestamp(),
+          });
+          return null;
+        }
+        if (status == CallStatus.active.name) return null;
+        return 'Call is no longer active.';
+      });
+
+      if (error != null) return Result.failure(Failure.unexpected(error));
       return const Result.success(null);
     } catch (e) {
       return Result.failure(Failure.unexpected(e.toString()));
@@ -77,9 +96,18 @@ class FirestoreCallRepository implements CallRepository {
     required String userId,
   }) async {
     try {
-      await _calls.doc(callId).set({
-        'status': CallStatus.declined.name,
-      }, SetOptions(merge: true));
+      final docRef = _calls.doc(callId);
+      await _firestore.runTransaction((tx) async {
+        final snap = await tx.get(docRef);
+        final data = snap.data();
+        if (data == null || data['status'] != CallStatus.ringing.name) return;
+
+        tx.update(docRef, {
+          'status': CallStatus.declined.name,
+          'endedAt': FieldValue.serverTimestamp(),
+          'endedBy': userId,
+        });
+      });
       return const Result.success(null);
     } catch (e) {
       return Result.failure(Failure.unexpected(e.toString()));
@@ -87,15 +115,70 @@ class FirestoreCallRepository implements CallRepository {
   }
 
   @override
-  Future<Result<void>> endCall(String callId) async {
+  Future<Result<void>> markMissed(String callId) async {
     try {
-      await _calls.doc(callId).set({
-        'status': CallStatus.ended.name,
-      }, SetOptions(merge: true));
+      final docRef = _calls.doc(callId);
+      await _firestore.runTransaction((tx) async {
+        final snap = await tx.get(docRef);
+        final data = snap.data();
+        if (data == null || data['status'] != CallStatus.ringing.name) return;
+
+        tx.update(docRef, {
+          'status': CallStatus.missed.name,
+          'endedAt': FieldValue.serverTimestamp(),
+        });
+      });
       return const Result.success(null);
     } catch (e) {
       return Result.failure(Failure.unexpected(e.toString()));
     }
+  }
+
+  @override
+  Future<Result<void>> endCall(String callId, {String? endedBy}) async {
+    try {
+      final docRef = _calls.doc(callId);
+      await _firestore.runTransaction((tx) async {
+        final snap = await tx.get(docRef);
+        final data = snap.data();
+        if (data == null) return;
+
+        final String? status = data['status'] as String?;
+        if (status == CallStatus.ringing.name) {
+          tx.update(docRef, {
+            'status': CallStatus.cancelled.name,
+            'endedAt': FieldValue.serverTimestamp(),
+            'endedBy': ?endedBy,
+          });
+        } else if (status == CallStatus.active.name) {
+          final Timestamp? answeredTs = data['answeredAt'] as Timestamp?;
+          final int durationSeconds = answeredTs == null
+              ? 0
+              : DateTime.now()
+              .difference(answeredTs.toDate())
+              .inSeconds
+              .clamp(0, 864000);
+          tx.update(docRef, {
+            'status': CallStatus.ended.name,
+            'endedAt': FieldValue.serverTimestamp(),
+            'durationSeconds': durationSeconds,
+            'endedBy': ?endedBy,
+          });
+        }
+      });
+      return const Result.success(null);
+    } catch (e) {
+      return Result.failure(Failure.unexpected(e.toString()));
+    }
+  }
+
+  @override
+  Stream<Call?> watchCall(String callId) {
+    return _calls.doc(callId).snapshots().map((doc) {
+      final data = doc.data();
+      if (!doc.exists || data == null) return null;
+      return _callFromDoc(doc.id, data);
+    });
   }
 
   @override
@@ -103,11 +186,15 @@ class FirestoreCallRepository implements CallRepository {
     return _calls
         .where('participantIds', arrayContains: userId)
         .where(
-          'status',
-          whereIn: [CallStatus.ringing.name, CallStatus.active.name],
-        )
+      'status',
+      whereIn: [CallStatus.ringing.name, CallStatus.active.name],
+    )
         .snapshots()
-        .map((snapshot) => snapshot.docs.map(_callFromDoc).toList());
+        .map(
+          (snapshot) => snapshot.docs
+          .map((doc) => _callFromDoc(doc.id, doc.data()))
+          .toList(),
+    );
   }
 
   @override
@@ -119,7 +206,7 @@ class FirestoreCallRepository implements CallRepository {
       final HttpsCallable callable = _functions.httpsCallable(
         'generateLiveKitToken',
       );
-      final result = await callable.call<Map<String, dynamic>>({
+      final result = await callable.call<_JsonMap>({
         'roomName': roomName,
       });
       final String? token = result.data['token'] as String?;
@@ -134,16 +221,26 @@ class FirestoreCallRepository implements CallRepository {
     }
   }
 
-  Call _callFromDoc(QueryDocumentSnapshot<Map<String, dynamic>> doc) {
-    final data = doc.data();
+  Call _callFromDoc(String id, _JsonMap data) {
     return Call(
-      id: doc.id,
+      id: id,
       roomName: data['roomName'] as String,
       callerId: data['callerId'] as String,
       participantIds: List<String>.from(data['participantIds'] as List),
-      status: CallStatus.values.firstWhere((s) => s.name == data['status']),
-      createdAt: (data['createdAt'] as Timestamp).toDate(),
+      status: CallStatus.values.firstWhere(
+            (s) => s.name == data['status'],
+        orElse: () => CallStatus.ended,
+      ),
+      callType: CallType.values.firstWhere(
+            (t) => t.name == data['callType'],
+        orElse: () => CallType.video,
+      ),
+      createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
       conversationId: data['conversationId'] as String?,
+      answeredAt: (data['answeredAt'] as Timestamp?)?.toDate(),
+      endedAt: (data['endedAt'] as Timestamp?)?.toDate(),
+      endedBy: data['endedBy'] as String?,
+      durationSeconds: (data['durationSeconds'] as num?)?.toInt(),
     );
   }
 }

@@ -17,7 +17,12 @@ abstract interface class CallRepository {
     required String callerId,
     required List<String> calleeIds,
     String? conversationId,
+    CallType callType = CallType.video,
   });
+
+  Future<Result<void>> markMissed(String callId);
+
+  Stream<Call?> watchCall(String callId);
 
   /// Marks [callId] as [CallStatus.active] once [userId] joins the
   /// actual LiveKit room.
@@ -34,7 +39,7 @@ abstract interface class CallRepository {
 
   /// Ends [callId] entirely (any participant can end a call for
   /// everyone — consistent with how most calling apps behave).
-  Future<Result<void>> endCall(String callId);
+  Future<Result<void>> endCall(String callId, {String? endedBy});
 
   /// Live stream of calls where [userId] is a participant and the
   /// call is still ringing or active — used to detect and surface

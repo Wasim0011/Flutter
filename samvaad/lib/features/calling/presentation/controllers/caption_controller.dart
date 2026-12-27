@@ -1,11 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
-
+import 'package:speech_to_text/speech_recognition_error.dart';
+import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
-import 'dart:async';
-import 'dart:typed_data';
 import '../../../translation/domain/repositories/sign_interpretation_repository.dart';
 
 part 'caption_controller.g.dart';
@@ -13,13 +13,6 @@ part 'caption_controller.g.dart';
 /// Periodically asks [SignInterpretationRepository] to interpret the
 /// local camera feed as sign language, surfacing results through the
 /// same caption feed speech captions use.
-///
-/// Deliberately polls every few seconds rather than every frame — each
-/// call is a real network request to Gemini, and continuous per-frame
-/// requests would be both expensive and unnecessary given a single
-/// frame can't capture a gesture's motion anyway (see Milestone 6.1's
-/// documented limitation). This is a best-effort assist, not
-/// continuous translation, and its pacing reflects that honestly.
 class SignFrameCaptureService {
   SignFrameCaptureService({
     required SignInterpretationRepository repository,
@@ -44,7 +37,7 @@ class SignFrameCaptureService {
   }
 
   Future<void> _tick() async {
-    if (_requestInFlight) return; // don't pile up requests if one is slow
+    if (_requestInFlight) return;
     final Uint8List? frame = await _captureFrame();
     if (frame == null) return;
 
@@ -54,24 +47,17 @@ class SignFrameCaptureService {
 
     result.fold(
       onSuccess: (interpretation) {
-        if (interpretation.text.isEmpty) {
-          return; // "no clear sign" — nothing to show
-        }
+        if (interpretation.text.isEmpty) return;
         _onInterpretation(
           CaptionLine(
             participantId: _localParticipantId,
-            text:
-                '${interpretation.text} (?)', // "(?)" marks it as a guess, always
+            text: '${interpretation.text} (?)',
             isFinal: true,
             source: CaptionSource.signLanguageGuess,
           ),
         );
       },
-      onFailure: (_) {
-        // A single failed interpretation attempt isn't worth
-        // surfacing to the user mid-call — it'll simply try again on
-        // the next tick.
-      },
+      onFailure: (_) {},
     );
   }
 
@@ -93,20 +79,11 @@ class CaptionLine {
   final String participantId;
   final String text;
   final bool isFinal;
-
-  /// Where this line came from — speech-to-text (Phase 4) or a
-  /// best-effort sign-language frame interpretation (Phase 6). Shown
-  /// distinctly in the overlay so a low-confidence sign guess is never
-  /// visually confused with a transcribed spoken word.
   final CaptionSource source;
 }
 
 enum CaptionSource { speech, signLanguageGuess }
 
-/// Whether captions are currently shown. Call screens set an initial
-/// default based on communicationPreference, but this is a plain
-/// toggle from that point on — any user can turn captions on/off
-/// regardless of their stated preference.
 @riverpod
 class CaptionsEnabled extends _$CaptionsEnabled {
   @override
@@ -115,9 +92,6 @@ class CaptionsEnabled extends _$CaptionsEnabled {
   void set(bool value) => state = value;
 }
 
-/// Latest caption line per participant, keyed by participant identity.
-/// Updated from both our own speech recognition and data messages
-/// received from remote participants over the LiveKit room.
 @riverpod
 class CaptionFeed extends _$CaptionFeed {
   @override
@@ -130,12 +104,8 @@ class CaptionFeed extends _$CaptionFeed {
   void clear() => state = {};
 }
 
-/// Bridges on-device speech-to-text to a LiveKit room's data channel.
-///
-/// See the milestone note on the audio-session constraint of running
-/// STT alongside LiveKit's own microphone capture — this is a real,
-/// documented risk on iOS specifically, accepted here as a scoped
-/// trade-off for a phase-appropriate MVP, not an oversight.
+/// Bridges on-device speech-to-text to a LiveKit room's data channel,
+/// automatically restarting across silence pauses and transient errors.
 class CaptionSpeechService {
   CaptionSpeechService({
     required Room room,
@@ -149,34 +119,105 @@ class CaptionSpeechService {
   final String _localParticipantId;
   final void Function(CaptionLine) _onLocalCaption;
   final stt.SpeechToText _speech = stt.SpeechToText();
-  bool _listening = false;
+
+  bool _initialized = false;
+  bool _shouldListen = false;
+  bool _isStarting = false;
+  int _consecutiveErrors = 0;
+  int _sessionGeneration = 0;
+  Timer? _restartTimer;
 
   Future<bool> start() async {
-    if (_listening) return true;
+    _shouldListen = true;
+    final int generation = ++_sessionGeneration;
 
-    final bool available = await _speech.initialize();
-    if (!available) return false;
+    if (!_initialized) {
+      final bool available = await _speech.initialize(
+        onStatus: _handleStatus,
+        onError: _handleError,
+      );
+      if (!available) {
+        _shouldListen = false;
+        return false;
+      }
+      _initialized = true;
+    }
 
-    _listening = true;
+    if (!_shouldListen || generation != _sessionGeneration) {
+      return false;
+    }
 
-    await _speech.listen(
-      onResult: (result) {
-        final CaptionLine line = CaptionLine(
-          participantId: _localParticipantId,
-          text: result.recognizedWords,
-          isFinal: result.finalResult,
-        );
-
-        _onLocalCaption(line);
-        _broadcast(line);
-      },
-      listenOptions: stt.SpeechListenOptions(
-        listenFor: const Duration(minutes: 30),
-        pauseFor: const Duration(seconds: 3),
-      ),
-    );
-
+    await _beginListenCycle();
     return true;
+  }
+
+  Future<void> _beginListenCycle() async {
+    if (!_shouldListen || _isStarting || _speech.isListening) return;
+    _isStarting = true;
+    final int generation = _sessionGeneration;
+
+    try {
+      await _speech.listen(
+        onResult: (result) {
+          if (!_shouldListen || generation != _sessionGeneration) return;
+          final String text = result.recognizedWords.trim();
+          if (text.isEmpty) return;
+
+          _consecutiveErrors = 0;
+          final CaptionLine line = CaptionLine(
+            participantId: _localParticipantId,
+            text: text,
+            isFinal: result.finalResult,
+          );
+          _onLocalCaption(line);
+          _broadcast(line);
+        },
+        listenOptions: stt.SpeechListenOptions(
+          listenFor: const Duration(minutes: 30),
+          pauseFor: const Duration(seconds: 3),
+          partialResults: true,
+          cancelOnError: false,
+        ),
+      );
+    } catch (e) {
+      debugPrint('CaptionSpeechService listen error: $e');
+      _consecutiveErrors = (_consecutiveErrors + 1).clamp(1, 6);
+      _scheduleRestart(Duration(milliseconds: 500 * _consecutiveErrors));
+    } finally {
+      _isStarting = false;
+    }
+  }
+
+  void _handleStatus(String status) {
+    if (!_shouldListen) return;
+    if (status == 'done' || status == 'notListening') {
+      _scheduleRestart(const Duration(milliseconds: 300));
+    }
+  }
+
+  void _handleError(SpeechRecognitionError error) {
+    final String msg = error.errorMsg;
+    final bool permanent = error.permanent;
+    debugPrint('CaptionSpeechService STT error: $msg (permanent: $permanent)');
+
+    if (!_shouldListen) return;
+    if (permanent && msg == 'error_permission') {
+      _shouldListen = false;
+      return;
+    }
+
+    _consecutiveErrors = (_consecutiveErrors + 1).clamp(1, 6);
+    _scheduleRestart(Duration(milliseconds: 500 * _consecutiveErrors));
+  }
+
+  void _scheduleRestart(Duration delay) {
+    if (!_shouldListen || _restartTimer?.isActive == true) return;
+    _restartTimer = Timer(delay, () {
+      _restartTimer = null;
+      if (_shouldListen) {
+        unawaited(_beginListenCycle());
+      }
+    });
   }
 
   void _broadcast(CaptionLine line) {
@@ -185,17 +226,25 @@ class CaptionSpeechService {
       'text': line.text,
       'isFinal': line.isFinal,
     });
-    // NOTE: publishData's exact signature varies across livekit_client
-    // versions (named args differ, some versions take a Reliability
-    // enum, others a bool). If this doesn't compile against your
-    // installed version, paste the error — this is the single most
-    // likely spot in this milestone to need a version-specific fix.
-    _room.localParticipant?.publishData(utf8.encode(payload));
+    try {
+      final Future<void>? publishFuture = _room.localParticipant?.publishData(
+        utf8.encode(payload),
+      );
+      if (publishFuture != null) {
+        unawaited(publishFuture.catchError((_) {}));
+      }
+    } catch (_) {
+      // Room may already be disconnecting.
+    }
   }
 
   Future<void> stop() async {
-    if (!_listening) return;
-    _listening = false;
-    await _speech.stop();
+    _shouldListen = false;
+    _sessionGeneration++;
+    _restartTimer?.cancel();
+    _restartTimer = null;
+    if (_initialized && _speech.isListening) {
+      await _speech.stop();
+    }
   }
 }

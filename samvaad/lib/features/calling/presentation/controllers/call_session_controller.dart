@@ -1,6 +1,5 @@
 import 'package:livekit_client/livekit_client.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-
 import '../../data/services/livekit_room_service.dart';
 import '../../domain/entities/call.dart';
 import '../providers/call_providers.dart';
@@ -70,10 +69,29 @@ class CallSessionController extends _$CallSessionController {
     );
 
     try {
-      await _service.connect(url: liveKitUrl, token: token);
-      await ref
-          .read(callRepositoryProvider)
-          .markJoined(callId: callId, userId: userId);
+      await _service.connect(
+        url: liveKitUrl,
+        token: token,
+        enableCamera: call.isVideo,
+      );
+
+      // Only a callee answering moves the call from ringing -> active.
+      if (userId != call.callerId) {
+        final joinResult = await ref
+            .read(callRepositoryProvider)
+            .markJoined(callId: callId, userId: userId);
+        if (joinResult.isFailure) {
+          await _service.disconnect();
+          state = CallSessionFailed(
+            joinResult.fold(
+              onSuccess: (_) => '',
+              onFailure: (f) => f.message,
+            ),
+          );
+          return;
+        }
+      }
+
       state = CallSessionConnected(_service.room);
     } catch (e) {
       state = CallSessionFailed(e.toString());
@@ -83,10 +101,13 @@ class CallSessionController extends _$CallSessionController {
   Future<void> toggleCamera(bool enabled) => _service.setCameraEnabled(enabled);
   Future<void> toggleMicrophone(bool enabled) =>
       _service.setMicrophoneEnabled(enabled);
+  Future<void> setSpeakerEnabled(bool enabled) =>
+      _service.setSpeakerEnabled(enabled);
+  Future<void> switchCamera() => _service.switchCamera();
 
-  Future<void> leave(String callId) async {
+  Future<void> leave(String callId, {String? endedBy}) async {
     await _service.disconnect();
-    await ref.read(callRepositoryProvider).endCall(callId);
+    await ref.read(callRepositoryProvider).endCall(callId, endedBy: endedBy);
     state = const CallSessionIdle();
   }
 }

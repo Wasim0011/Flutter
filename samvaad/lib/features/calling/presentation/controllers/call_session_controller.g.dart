@@ -42,7 +42,7 @@ final class CallSessionControllerProvider
 }
 
 String _$callSessionControllerHash() =>
-    r'b94989196e9989287fd77f9b531ac10d39bd035f';
+    r'bb116d42f43554e8f0be254a3287c619fd2e7f07';
 
 abstract class _$CallSessionController extends $Notifier<CallSessionState> {
   CallSessionState build();

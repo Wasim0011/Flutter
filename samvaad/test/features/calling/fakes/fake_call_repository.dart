@@ -1,5 +1,4 @@
 import 'dart:async';
-
 import 'package:samvaad/core/error/failure.dart';
 import 'package:samvaad/core/error/result.dart';
 import 'package:samvaad/features/calling/domain/entities/call.dart';
@@ -20,6 +19,7 @@ class FakeCallRepository implements CallRepository {
     required String callerId,
     required List<String> calleeIds,
     String? conversationId,
+    CallType callType = CallType.video,
   }) async {
     final String id = 'fake-call-${_idCounter++}';
     final call = Call(
@@ -28,6 +28,7 @@ class FakeCallRepository implements CallRepository {
       callerId: callerId,
       participantIds: [callerId, ...calleeIds],
       status: CallStatus.ringing,
+      callType: callType,
       createdAt: DateTime.now(),
       conversationId: conversationId,
     );
@@ -36,7 +37,7 @@ class FakeCallRepository implements CallRepository {
     return Result.success(call);
   }
 
-  Call _withStatus(String callId, CallStatus status) {
+  Call _withStatus(String callId, CallStatus status, {String? endedBy}) {
     final existing = _calls[callId]!;
     return Call(
       id: existing.id,
@@ -44,8 +45,13 @@ class FakeCallRepository implements CallRepository {
       callerId: existing.callerId,
       participantIds: existing.participantIds,
       status: status,
+      callType: existing.callType,
       createdAt: existing.createdAt,
       conversationId: existing.conversationId,
+      answeredAt: existing.answeredAt,
+      endedAt: existing.endedAt,
+      endedBy: endedBy ?? existing.endedBy,
+      durationSeconds: existing.durationSeconds,
     );
   }
 
@@ -54,8 +60,10 @@ class FakeCallRepository implements CallRepository {
     required String callId,
     required String userId,
   }) async {
-    _calls[callId] = _withStatus(callId, CallStatus.active);
-    _emit();
+    if (_calls.containsKey(callId)) {
+      _calls[callId] = _withStatus(callId, CallStatus.active);
+      _emit();
+    }
     return const Result.success(null);
   }
 
@@ -64,16 +72,45 @@ class FakeCallRepository implements CallRepository {
     required String callId,
     required String userId,
   }) async {
-    _calls[callId] = _withStatus(callId, CallStatus.declined);
-    _emit();
+    if (_calls.containsKey(callId)) {
+      _calls[callId] = _withStatus(callId, CallStatus.declined, endedBy: userId);
+      _emit();
+    }
     return const Result.success(null);
   }
 
   @override
-  Future<Result<void>> endCall(String callId) async {
-    _calls[callId] = _withStatus(callId, CallStatus.ended);
-    _emit();
+  Future<Result<void>> markMissed(String callId) async {
+    final existing = _calls[callId];
+    if (existing != null && existing.status == CallStatus.ringing) {
+      _calls[callId] = _withStatus(callId, CallStatus.missed);
+      _emit();
+    }
     return const Result.success(null);
+  }
+
+  @override
+  Future<Result<void>> endCall(String callId, {String? endedBy}) async {
+    final existing = _calls[callId];
+    if (existing != null) {
+      final CallStatus nextStatus = existing.status == CallStatus.ringing
+          ? CallStatus.cancelled
+          : CallStatus.ended;
+      _calls[callId] = _withStatus(callId, nextStatus, endedBy: endedBy);
+      _emit();
+    }
+    return const Result.success(null);
+  }
+
+  @override
+  Stream<Call?> watchCall(String callId) {
+    return Stream<Call?>.multi((controller) {
+      controller.add(_calls[callId]);
+      final sub = _controller.stream.listen(
+            (_) => controller.add(_calls[callId]),
+      );
+      controller.onCancel = sub.cancel;
+    });
   }
 
   @override
@@ -81,7 +118,7 @@ class FakeCallRepository implements CallRepository {
     return Stream<List<Call>>.multi((controller) {
       controller.add(_currentFor(userId));
       final sub = _controller.stream.listen(
-        (_) => controller.add(_currentFor(userId)),
+            (_) => controller.add(_currentFor(userId)),
       );
       controller.onCancel = sub.cancel;
     });
@@ -90,9 +127,9 @@ class FakeCallRepository implements CallRepository {
   List<Call> _currentFor(String userId) => _calls.values
       .where(
         (c) =>
-            c.participantIds.contains(userId) &&
-            (c.status == CallStatus.ringing || c.status == CallStatus.active),
-      )
+    c.participantIds.contains(userId) &&
+        (c.status == CallStatus.ringing || c.status == CallStatus.active),
+  )
       .toList();
 
   @override
