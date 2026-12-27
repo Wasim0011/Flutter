@@ -45,7 +45,8 @@ class LiveKitRoomService {
   }
 
   Future<void> switchCamera() async {
-    final LocalVideoTrack? track = _room?.localParticipant
+    final LocalVideoTrack? track = _room
+        ?.localParticipant
         ?.videoTrackPublications
         .where((pub) => pub.track != null && !pub.muted)
         .map((pub) => pub.track)

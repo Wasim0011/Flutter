@@ -90,9 +90,7 @@ class _CallPageState extends ConsumerState<CallPage> {
       }
       _ringTimeoutTimer ??= Timer(_ringTimeout, () {
         if (_closing || !mounted) return;
-        unawaited(
-          ref.read(callRepositoryProvider).markMissed(widget.call.id),
-        );
+        unawaited(ref.read(callRepositoryProvider).markMissed(widget.call.id));
       });
     } else {
       if (_ringbackPlaying) {
@@ -146,9 +144,9 @@ class _CallPageState extends ConsumerState<CallPage> {
 
     if (!mounted) return;
     if (snackMessage != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(snackMessage)),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(snackMessage)));
     }
     if (context.canPop()) {
       context.pop();
@@ -216,12 +214,12 @@ class _CallPageState extends ConsumerState<CallPage> {
       ref
           .read(captionFeedProvider.notifier)
           .update(
-        CaptionLine(
-          participantId: senderId,
-          text: text.trim(),
-          isFinal: isFinal,
-        ),
-      );
+            CaptionLine(
+              participantId: senderId,
+              text: text.trim(),
+              isFinal: isFinal,
+            ),
+          );
     } catch (_) {
       // Ignore malformed data packets.
     }
@@ -251,17 +249,17 @@ class _CallPageState extends ConsumerState<CallPage> {
   }
 
   void _setupCaptions(
-      Room room,
-      String userId,
-      CommunicationPreference? preference,
-      ) {
+    Room room,
+    String userId,
+    CommunicationPreference? preference,
+  ) {
     if (_captionsSetupDone) return;
     _captionsSetupDone = true;
 
     _signCaptureAllowed = preference == CommunicationPreference.signLanguage;
     final bool defaultOn =
         preference == CommunicationPreference.captionsFirst ||
-            preference == CommunicationPreference.signLanguage;
+        preference == CommunicationPreference.signLanguage;
 
     ref.read(captionsEnabledProvider.notifier).set(defaultOn);
 
@@ -301,9 +299,9 @@ class _CallPageState extends ConsumerState<CallPage> {
       await ref.read(callSessionControllerProvider.notifier).switchCamera();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Couldn\'t switch camera: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Couldn\'t switch camera: $e')));
       }
     } finally {
       if (mounted) {
@@ -369,7 +367,7 @@ class _CallPageState extends ConsumerState<CallPage> {
     if (userId != null) {
       ref.listen<AsyncValue<CommunicationPreference?>>(
         communicationPreferenceProvider(userId),
-            (_, next) {
+        (_, next) {
           if (!next.isLoading) _syncConnectedRoom();
         },
       );
@@ -405,21 +403,18 @@ class _CallPageState extends ConsumerState<CallPage> {
                 statusText: isOutgoingRinging
                     ? 'Ringing…'
                     : (state is CallSessionConnected
-                    ? _formatElapsed(_elapsed)
-                    : 'Connecting…'),
+                          ? _formatElapsed(_elapsed)
+                          : 'Connecting…'),
               )
             else if (state is CallSessionConnected)
-                _ParticipantGrid(
-                  room: state.room,
-                  peerName: peer?.displayName,
-                )
-              else
-                _AudioOrRingingView(
-                  peer: peer,
-                  isGroup: liveCall.isGroup,
-                  isVideo: liveCall.isVideo,
-                  statusText: 'Connecting…',
-                ),
+              _ParticipantGrid(room: state.room, peerName: peer?.displayName)
+            else
+              _AudioOrRingingView(
+                peer: peer,
+                isGroup: liveCall.isGroup,
+                isVideo: liveCall.isVideo,
+                statusText: 'Connecting…',
+              ),
 
             if (state is CallSessionConnected &&
                 !isOutgoingRinging &&
@@ -443,7 +438,9 @@ class _CallPageState extends ConsumerState<CallPage> {
                 ),
               ),
 
-            if (state is CallSessionConnected && _cameraOn && !isOutgoingRinging)
+            if (state is CallSessionConnected &&
+                _cameraOn &&
+                !isOutgoingRinging)
               Positioned(
                 top: 12,
                 right: 12,
@@ -695,38 +692,38 @@ class _CaptionsOverlay extends StatelessWidget {
         children: lines
             .map(
               (line) => Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (line.source == CaptionSource.signLanguageGuess)
-                  const Padding(
-                    padding: EdgeInsets.only(right: 6),
-                    child: Icon(
-                      Icons.back_hand_outlined,
-                      size: 16,
-                      color: Colors.amber,
+                padding: const EdgeInsets.symmetric(vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (line.source == CaptionSource.signLanguageGuess)
+                      const Padding(
+                        padding: EdgeInsets.only(right: 6),
+                        child: Icon(
+                          Icons.back_hand_outlined,
+                          size: 16,
+                          color: Colors.amber,
+                        ),
+                      ),
+                    Flexible(
+                      child: Text(
+                        line.text,
+                        style: TextStyle(
+                          color: line.source == CaptionSource.signLanguageGuess
+                              ? Colors.amber.shade200
+                              : Colors.white,
+                          fontSize: 18,
+                          fontStyle:
+                              line.source == CaptionSource.signLanguageGuess
+                              ? FontStyle.italic
+                              : FontStyle.normal,
+                        ),
+                      ),
                     ),
-                  ),
-                Flexible(
-                  child: Text(
-                    line.text,
-                    style: TextStyle(
-                      color: line.source == CaptionSource.signLanguageGuess
-                          ? Colors.amber.shade200
-                          : Colors.white,
-                      fontSize: 18,
-                      fontStyle:
-                      line.source == CaptionSource.signLanguageGuess
-                          ? FontStyle.italic
-                          : FontStyle.normal,
-                    ),
-                  ),
+                  ],
                 ),
-              ],
-            ),
-          ),
-        )
+              ),
+            )
             .toList(),
       ),
     );

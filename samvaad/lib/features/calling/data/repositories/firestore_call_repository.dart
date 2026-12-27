@@ -13,7 +13,7 @@ class FirestoreCallRepository implements CallRepository {
     FirebaseFirestore? firestore,
     FirebaseFunctions? functions,
   }) : _firestore = firestore ?? FirebaseFirestore.instance,
-        _functions = functions ?? FirebaseFunctions.instance;
+       _functions = functions ?? FirebaseFunctions.instance;
 
   final FirebaseFirestore _firestore;
   final FirebaseFunctions _functions;
@@ -66,7 +66,9 @@ class FirestoreCallRepository implements CallRepository {
   }) async {
     try {
       final docRef = _calls.doc(callId);
-      final String? error = await _firestore.runTransaction<String?>((tx) async {
+      final String? error = await _firestore.runTransaction<String?>((
+        tx,
+      ) async {
         final snap = await tx.get(docRef);
         final data = snap.data();
         if (data == null) return 'Call not found.';
@@ -155,9 +157,9 @@ class FirestoreCallRepository implements CallRepository {
           final int durationSeconds = answeredTs == null
               ? 0
               : DateTime.now()
-              .difference(answeredTs.toDate())
-              .inSeconds
-              .clamp(0, 864000);
+                    .difference(answeredTs.toDate())
+                    .inSeconds
+                    .clamp(0, 864000);
           tx.update(docRef, {
             'status': CallStatus.ended.name,
             'endedAt': FieldValue.serverTimestamp(),
@@ -186,15 +188,15 @@ class FirestoreCallRepository implements CallRepository {
     return _calls
         .where('participantIds', arrayContains: userId)
         .where(
-      'status',
-      whereIn: [CallStatus.ringing.name, CallStatus.active.name],
-    )
+          'status',
+          whereIn: [CallStatus.ringing.name, CallStatus.active.name],
+        )
         .snapshots()
         .map(
           (snapshot) => snapshot.docs
-          .map((doc) => _callFromDoc(doc.id, doc.data()))
-          .toList(),
-    );
+              .map((doc) => _callFromDoc(doc.id, doc.data()))
+              .toList(),
+        );
   }
 
   @override
@@ -206,9 +208,7 @@ class FirestoreCallRepository implements CallRepository {
       final HttpsCallable callable = _functions.httpsCallable(
         'generateLiveKitToken',
       );
-      final result = await callable.call<_JsonMap>({
-        'roomName': roomName,
-      });
+      final result = await callable.call<_JsonMap>({'roomName': roomName});
       final String? token = result.data['token'] as String?;
       if (token == null) {
         return const Result.failure(Failure.unexpected('No token returned.'));
@@ -228,11 +228,11 @@ class FirestoreCallRepository implements CallRepository {
       callerId: data['callerId'] as String,
       participantIds: List<String>.from(data['participantIds'] as List),
       status: CallStatus.values.firstWhere(
-            (s) => s.name == data['status'],
+        (s) => s.name == data['status'],
         orElse: () => CallStatus.ended,
       ),
       callType: CallType.values.firstWhere(
-            (t) => t.name == data['callType'],
+        (t) => t.name == data['callType'],
         orElse: () => CallType.video,
       ),
       createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),

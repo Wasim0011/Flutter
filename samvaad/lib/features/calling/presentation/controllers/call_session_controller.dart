@@ -83,10 +83,7 @@ class CallSessionController extends _$CallSessionController {
         if (joinResult.isFailure) {
           await _service.disconnect();
           state = CallSessionFailed(
-            joinResult.fold(
-              onSuccess: (_) => '',
-              onFailure: (f) => f.message,
-            ),
+            joinResult.fold(onSuccess: (_) => '', onFailure: (f) => f.message),
           );
           return;
         }

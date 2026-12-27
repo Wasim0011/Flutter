@@ -19,18 +19,19 @@ Stream<Call?> nextIncomingCall(Ref ref, String userId) {
       .watch(callRepositoryProvider)
       .watchIncomingAndActiveCalls(userId)
       .map((calls) {
-    final DateTime now = DateTime.now();
-    final List<Call> ringingForMe = calls
-        .where(
-          (c) =>
-      c.status == CallStatus.ringing &&
-          c.callerId != userId &&
-          now.difference(c.createdAt).inSeconds < 45,
-    )
-        .toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    return ringingForMe.isEmpty ? null : ringingForMe.first;
-  });
+        final DateTime now = DateTime.now();
+        final List<Call> ringingForMe =
+            calls
+                .where(
+                  (c) =>
+                      c.status == CallStatus.ringing &&
+                      c.callerId != userId &&
+                      now.difference(c.createdAt).inSeconds < 45,
+                )
+                .toList()
+              ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+        return ringingForMe.isEmpty ? null : ringingForMe.first;
+      });
 }
 
 @riverpod

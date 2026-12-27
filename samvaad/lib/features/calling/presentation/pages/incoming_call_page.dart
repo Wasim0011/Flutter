@@ -109,8 +109,8 @@ class _IncomingCallPageState extends ConsumerState<IncomingCallPage> {
 
     final String label = liveCall.isGroup
         ? (liveCall.isVideo
-        ? 'Incoming group video call'
-        : 'Incoming group voice call')
+              ? 'Incoming group video call'
+              : 'Incoming group voice call')
         : (liveCall.isVideo ? 'Incoming video call' : 'Incoming voice call');
 
     return Scaffold(
@@ -129,10 +129,10 @@ class _IncomingCallPageState extends ConsumerState<IncomingCallPage> {
                     : null,
                 child: caller?.photoUrl == null
                     ? Icon(
-                  Icons.person,
-                  size: 56,
-                  color: theme.colorScheme.onPrimaryContainer,
-                )
+                        Icons.person,
+                        size: 56,
+                        color: theme.colorScheme.onPrimaryContainer,
+                      )
                     : null,
               ),
               const SizedBox(height: 24),
@@ -216,13 +216,13 @@ class _CallActionButton extends StatelessWidget {
             onPressed: onPressed,
             child: loading
                 ? const SizedBox(
-              height: 24,
-              width: 24,
-              child: CircularProgressIndicator(
-                strokeWidth: 2.5,
-                color: Colors.white,
-              ),
-            )
+                    height: 24,
+                    width: 24,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      color: Colors.white,
+                    ),
+                  )
                 : Icon(icon, color: Colors.white, size: 32),
           ),
         ),

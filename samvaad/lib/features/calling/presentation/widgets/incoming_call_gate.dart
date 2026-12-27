@@ -30,7 +30,7 @@ class _IncomingCallGateState extends ConsumerState<IncomingCallGate> {
         }
         final call = next.value;
         final bool busy =
-        ref.read(callSessionControllerProvider) is! CallSessionIdle;
+            ref.read(callSessionControllerProvider) is! CallSessionIdle;
         if (call != null && !busy && !_handledCallIds.contains(call.id)) {
           _handledCallIds.add(call.id);
           ref.read(appRouterProvider).push(AppRoutes.incomingCall, extra: call);

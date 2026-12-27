@@ -73,7 +73,11 @@ class FakeCallRepository implements CallRepository {
     required String userId,
   }) async {
     if (_calls.containsKey(callId)) {
-      _calls[callId] = _withStatus(callId, CallStatus.declined, endedBy: userId);
+      _calls[callId] = _withStatus(
+        callId,
+        CallStatus.declined,
+        endedBy: userId,
+      );
       _emit();
     }
     return const Result.success(null);
@@ -107,7 +111,7 @@ class FakeCallRepository implements CallRepository {
     return Stream<Call?>.multi((controller) {
       controller.add(_calls[callId]);
       final sub = _controller.stream.listen(
-            (_) => controller.add(_calls[callId]),
+        (_) => controller.add(_calls[callId]),
       );
       controller.onCancel = sub.cancel;
     });
@@ -118,7 +122,7 @@ class FakeCallRepository implements CallRepository {
     return Stream<List<Call>>.multi((controller) {
       controller.add(_currentFor(userId));
       final sub = _controller.stream.listen(
-            (_) => controller.add(_currentFor(userId)),
+        (_) => controller.add(_currentFor(userId)),
       );
       controller.onCancel = sub.cancel;
     });
@@ -127,9 +131,9 @@ class FakeCallRepository implements CallRepository {
   List<Call> _currentFor(String userId) => _calls.values
       .where(
         (c) =>
-    c.participantIds.contains(userId) &&
-        (c.status == CallStatus.ringing || c.status == CallStatus.active),
-  )
+            c.participantIds.contains(userId) &&
+            (c.status == CallStatus.ringing || c.status == CallStatus.active),
+      )
       .toList();
 
   @override

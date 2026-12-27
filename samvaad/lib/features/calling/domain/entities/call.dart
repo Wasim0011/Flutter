@@ -58,19 +58,19 @@ class Call {
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-          (other is Call &&
-              other.id == id &&
-              other.roomName == roomName &&
-              other.callerId == callerId &&
-              _listEquals(other.participantIds, participantIds) &&
-              other.status == status &&
-              other.callType == callType &&
-              other.createdAt == createdAt &&
-              other.conversationId == conversationId &&
-              other.answeredAt == answeredAt &&
-              other.endedAt == endedAt &&
-              other.endedBy == endedBy &&
-              other.durationSeconds == durationSeconds);
+      (other is Call &&
+          other.id == id &&
+          other.roomName == roomName &&
+          other.callerId == callerId &&
+          _listEquals(other.participantIds, participantIds) &&
+          other.status == status &&
+          other.callType == callType &&
+          other.createdAt == createdAt &&
+          other.conversationId == conversationId &&
+          other.answeredAt == answeredAt &&
+          other.endedAt == endedAt &&
+          other.endedBy == endedBy &&
+          other.durationSeconds == durationSeconds);
 
   @override
   int get hashCode => Object.hash(
@@ -95,14 +95,7 @@ class Call {
 
 enum CallType { voice, video }
 
-enum CallStatus {
-  ringing,
-  active,
-  ended,
-  declined,
-  missed,
-  cancelled,
-}
+enum CallStatus { ringing, active, ended, declined, missed, cancelled }
 
 bool _listEquals(List<String> a, List<String> b) {
   if (a.length != b.length) return false;
