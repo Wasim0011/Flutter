@@ -35,6 +35,7 @@ dependencies:
   cupertino_ui: ^1.1.8
   record: ^7.2.0
   audioplayers: ^6.8.1
+  firebase_app_check: ^0.4.9
 
 dev_dependencies:
   flutter_test:

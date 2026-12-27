@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Color;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -12,7 +13,15 @@ import '../../firebase_options.dart';
 
 typedef _JsonMap = Map<String, dynamic>;
 
-const String _callsChannelId = 'samvaad_incoming_calls';
+const String _callsChannelId = 'samvaad_incoming_calls_v2';
+final Int64List _callVibrationPattern = Int64List.fromList(<int>[
+  0,
+  700,
+  300,
+  700,
+  300,
+  700,
+]);
 const String _callsChannelName = 'Incoming calls';
 const String _callsChannelDescription = 'Incoming voice and video call alerts';
 const String _acceptActionId = 'accept_call';
@@ -66,13 +75,16 @@ Future<void> _ensureCallChannel(FlutterLocalNotificationsPlugin plugin) async {
         AndroidFlutterLocalNotificationsPlugin
       >();
   await androidPlugin?.createNotificationChannel(
-    const AndroidNotificationChannel(
+    AndroidNotificationChannel(
+      vibrationPattern: _callVibrationPattern,
+      enableLights: true,
+      ledColor: const Color(0xFF00E5FF),
       _callsChannelId,
       _callsChannelName,
       description: _callsChannelDescription,
       importance: Importance.max,
       playSound: true,
-      sound: RawResourceAndroidNotificationSound('ringtone'),
+      sound: const RawResourceAndroidNotificationSound('ringtone'),
       audioAttributesUsage: AudioAttributesUsage.notificationRingtone,
       enableVibration: true,
     ),
@@ -99,6 +111,12 @@ Future<void> _showIncomingCallNotification(
     body: body,
     notificationDetails: NotificationDetails(
       android: AndroidNotificationDetails(
+        enableVibration: true,
+        vibrationPattern: _callVibrationPattern,
+        enableLights: true,
+        ledColor: const Color(0xFF00E5FF),
+        ledOnMs: 500,
+        ledOffMs: 500,
         _callsChannelId,
         _callsChannelName,
         channelDescription: _callsChannelDescription,

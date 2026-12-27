@@ -1,14 +1,34 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:flutter/foundation.dart';
 import 'package:livekit_client/livekit_client.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
+import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 
 import '../../../translation/domain/repositories/sign_interpretation_repository.dart';
 
 part 'caption_controller.g.dart';
+
+/// Publishes a caption or sign-language guess over a LiveKit room's data channel.
+void broadcastCaptionLine(Room room, CaptionLine line) {
+  final String payload = jsonEncode(<String, Object>{
+    'senderId': line.participantId,
+    'text': line.text,
+    'isFinal': line.isFinal,
+    'source': line.source.name,
+  });
+  try {
+    final Future<void>? publishFuture = room.localParticipant?.publishData(
+      utf8.encode(payload),
+    );
+    if (publishFuture != null) {
+      unawaited(publishFuture.catchError((_) {}));
+    }
+  } catch (_) {
+    // Room may already be disconnecting.
+  }
+}
 
 /// Periodically asks [SignInterpretationRepository] to interpret the
 /// local camera feed as sign language, surfacing results through the
@@ -19,49 +39,63 @@ class SignFrameCaptureService {
     required String localParticipantId,
     required void Function(CaptionLine) onInterpretation,
     required Future<Uint8List?> Function() captureFrame,
+    Room? room,
   }) : _repository = repository,
        _localParticipantId = localParticipantId,
        _onInterpretation = onInterpretation,
-       _captureFrame = captureFrame;
+       _captureFrame = captureFrame,
+       _room = room;
 
   final SignInterpretationRepository _repository;
   final String _localParticipantId;
   final void Function(CaptionLine) _onInterpretation;
   final Future<Uint8List?> Function() _captureFrame;
+  final Room? _room;
   Timer? _timer;
+  bool _isRunning = false;
   bool _requestInFlight = false;
 
+  bool get isRunning => _isRunning;
+
   void start({Duration interval = const Duration(seconds: 4)}) {
+    _isRunning = true;
     _timer?.cancel();
     _timer = Timer.periodic(interval, (_) => _tick());
   }
 
   Future<void> _tick() async {
-    if (_requestInFlight) return;
+    if (!_isRunning || _requestInFlight) return;
     final Uint8List? frame = await _captureFrame();
-    if (frame == null) return;
+    if (!_isRunning || frame == null || frame.isEmpty) return;
 
     _requestInFlight = true;
-    final result = await _repository.interpretFrame(frame);
-    _requestInFlight = false;
+    try {
+      final result = await _repository.interpretFrame(frame);
+      if (!_isRunning) return;
 
-    result.fold(
-      onSuccess: (interpretation) {
-        if (interpretation.text.isEmpty) return;
-        _onInterpretation(
-          CaptionLine(
+      result.fold(
+        onSuccess: (interpretation) {
+          if (interpretation.text.isEmpty) return;
+          final CaptionLine line = CaptionLine(
             participantId: _localParticipantId,
             text: '${interpretation.text} (?)',
             isFinal: true,
             source: CaptionSource.signLanguageGuess,
-          ),
-        );
-      },
-      onFailure: (_) {},
-    );
+          );
+          _onInterpretation(line);
+          if (_room != null) {
+            broadcastCaptionLine(_room, line);
+          }
+        },
+        onFailure: (_) {},
+      );
+    } finally {
+      _requestInFlight = false;
+    }
   }
 
   void stop() {
+    _isRunning = false;
     _timer?.cancel();
     _timer = null;
   }
@@ -111,21 +145,26 @@ class CaptionSpeechService {
     required Room room,
     required String localParticipantId,
     required void Function(CaptionLine) onLocalCaption,
+    String? localeId,
   }) : _room = room,
        _localParticipantId = localParticipantId,
-       _onLocalCaption = onLocalCaption;
+       _onLocalCaption = onLocalCaption,
+       _localeId = localeId;
 
   final Room _room;
   final String _localParticipantId;
   final void Function(CaptionLine) _onLocalCaption;
   final stt.SpeechToText _speech = stt.SpeechToText();
 
+  String? _localeId;
   bool _initialized = false;
   bool _shouldListen = false;
   bool _isStarting = false;
   int _consecutiveErrors = 0;
   int _sessionGeneration = 0;
   Timer? _restartTimer;
+
+  String? get localeId => _localeId;
 
   Future<bool> start() async {
     _shouldListen = true;
@@ -151,6 +190,20 @@ class CaptionSpeechService {
     return true;
   }
 
+  Future<void> setLocale(String? localeId) async {
+    if (_localeId == localeId) return;
+    _localeId = localeId;
+    if (!_shouldListen || !_initialized) return;
+
+    _restartTimer?.cancel();
+    _restartTimer = null;
+    _sessionGeneration++;
+    if (_speech.isListening) {
+      await _speech.stop();
+    }
+    _scheduleRestart(const Duration(milliseconds: 200));
+  }
+
   Future<void> _beginListenCycle() async {
     if (!_shouldListen || _isStarting || _speech.isListening) return;
     _isStarting = true;
@@ -170,9 +223,10 @@ class CaptionSpeechService {
             isFinal: result.finalResult,
           );
           _onLocalCaption(line);
-          _broadcast(line);
+          broadcastCaptionLine(_room, line);
         },
         listenOptions: stt.SpeechListenOptions(
+          localeId: _localeId,
           listenFor: const Duration(minutes: 30),
           pauseFor: const Duration(seconds: 3),
           partialResults: true,
@@ -218,24 +272,6 @@ class CaptionSpeechService {
         unawaited(_beginListenCycle());
       }
     });
-  }
-
-  void _broadcast(CaptionLine line) {
-    final String payload = jsonEncode({
-      'senderId': line.participantId,
-      'text': line.text,
-      'isFinal': line.isFinal,
-    });
-    try {
-      final Future<void>? publishFuture = _room.localParticipant?.publishData(
-        utf8.encode(payload),
-      );
-      if (publishFuture != null) {
-        unawaited(publishFuture.catchError((_) {}));
-      }
-    } catch (_) {
-      // Room may already be disconnecting.
-    }
   }
 
   Future<void> stop() async {

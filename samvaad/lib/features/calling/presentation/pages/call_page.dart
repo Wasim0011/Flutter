@@ -39,6 +39,10 @@ class _CallPageState extends ConsumerState<CallPage> {
   bool _isSwitchingCamera = false;
   bool _closing = false;
 
+  String? _captionLocaleId;
+  double _captionFontSize = 18;
+  bool _captionHighContrast = false;
+
   Timer? _ringTimeoutTimer;
   Timer? _durationTimer;
   DateTime? _answeredAt;
@@ -211,6 +215,11 @@ class _CallPageState extends ConsumerState<CallPage> {
       if (senderId is! String || text is! String || isFinal is! bool) return;
       if (text.trim().isEmpty) return;
 
+      final CaptionSource source =
+          decoded['source'] == CaptionSource.signLanguageGuess.name
+          ? CaptionSource.signLanguageGuess
+          : CaptionSource.speech;
+
       ref
           .read(captionFeedProvider.notifier)
           .update(
@@ -218,6 +227,7 @@ class _CallPageState extends ConsumerState<CallPage> {
               participantId: senderId,
               text: text.trim(),
               isFinal: isFinal,
+              source: source,
             ),
           );
     } catch (_) {
@@ -229,6 +239,7 @@ class _CallPageState extends ConsumerState<CallPage> {
     _signCaptureService = SignFrameCaptureService(
       repository: ref.read(signInterpretationRepositoryProvider),
       localParticipantId: userId,
+      room: room,
       onInterpretation: (line) =>
           ref.read(captionFeedProvider.notifier).update(line),
       captureFrame: () => _captureLocalVideoFrame(room),
@@ -237,14 +248,27 @@ class _CallPageState extends ConsumerState<CallPage> {
 
   Future<Uint8List?> _captureLocalVideoFrame(Room room) async {
     try {
-      final track = room.localParticipant?.videoTrackPublications
-          .where((pub) => pub.track != null)
-          .map((pub) => pub.track)
+      final LocalVideoTrack? track = room
+          .localParticipant
+          ?.videoTrackPublications
+          .where((pub) => !pub.muted && pub.track is LocalVideoTrack)
+          .map((pub) => pub.track!)
           .firstOrNull;
       if (track == null) return null;
-      return null;
+
+      final ByteBuffer buffer = await track.mediaStreamTrack.captureFrame();
+      final Uint8List bytes = buffer.asUint8List();
+      return bytes.isEmpty ? null : bytes;
     } catch (_) {
       return null;
+    }
+  }
+
+  void _syncSignCapture({required bool captionsEnabled}) {
+    if (captionsEnabled && _signCaptureAllowed && _cameraOn) {
+      _signCaptureService?.start();
+    } else {
+      _signCaptureService?.stop();
     }
   }
 
@@ -266,6 +290,7 @@ class _CallPageState extends ConsumerState<CallPage> {
     _captionService = CaptionSpeechService(
       room: room,
       localParticipantId: userId,
+      localeId: _captionLocaleId,
       onLocalCaption: (line) =>
           ref.read(captionFeedProvider.notifier).update(line),
     );
@@ -275,9 +300,7 @@ class _CallPageState extends ConsumerState<CallPage> {
       if (_micOn) {
         unawaited(_captionService?.start());
       }
-      if (_signCaptureAllowed && _cameraOn) {
-        _signCaptureService?.start();
-      }
+      _syncSignCapture(captionsEnabled: true);
     }
   }
 
@@ -285,11 +308,147 @@ class _CallPageState extends ConsumerState<CallPage> {
     ref.read(captionsEnabledProvider.notifier).set(enabled);
     if (enabled) {
       if (_micOn) unawaited(_captionService?.start());
-      if (_signCaptureAllowed && _cameraOn) _signCaptureService?.start();
     } else {
       unawaited(_captionService?.stop());
-      _signCaptureService?.stop();
     }
+    _syncSignCapture(captionsEnabled: enabled);
+  }
+
+  void _showCaptionSettingsSheet() {
+    const List<(String label, String? localeId)> languages = [
+      ('Default', null),
+      ('English (IN)', 'en_IN'),
+      ('Hindi', 'hi_IN'),
+      ('English (US)', 'en_US'),
+    ];
+    const List<(String label, double size)> fontSizes = [
+      ('Small', 14),
+      ('Medium', 18),
+      ('Large', 22),
+    ];
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.grey.shade900,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        return StatefulBuilder(
+          builder: (sheetContext, setSheetState) {
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Caption & accessibility settings',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 18,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Caption language',
+                      style: TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: languages.map((entry) {
+                        final bool selected = _captionLocaleId == entry.$2;
+                        return ChoiceChip(
+                          label: Text(entry.$1),
+                          selected: selected,
+                          onSelected: (_) {
+                            if (!mounted) return;
+                            setState(() => _captionLocaleId = entry.$2);
+                            setSheetState(() {});
+                            unawaited(_captionService?.setLocale(entry.$2));
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Caption text size',
+                      style: TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: fontSizes.map((entry) {
+                        final bool selected = _captionFontSize == entry.$2;
+                        return ChoiceChip(
+                          label: Text(entry.$1),
+                          selected: selected,
+                          onSelected: (_) {
+                            if (!mounted) return;
+                            setState(() => _captionFontSize = entry.$2);
+                            setSheetState(() {});
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'High-contrast captions',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                      subtitle: const Text(
+                        'Solid black background with bold yellow text',
+                        style: TextStyle(color: Colors.white60, fontSize: 12),
+                      ),
+                      value: _captionHighContrast,
+                      onChanged: (val) {
+                        if (!mounted) return;
+                        setState(() => _captionHighContrast = val);
+                        setSheetState(() {});
+                      },
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Sign language interpretation (beta)',
+                        style: TextStyle(color: Colors.white),
+                      ),
+                      subtitle: Text(
+                        _cameraOn
+                            ? 'Uses Gemini AI on periodic camera frames'
+                            : 'Turn on video to enable sign interpretation',
+                        style: const TextStyle(
+                          color: Colors.white60,
+                          fontSize: 12,
+                        ),
+                      ),
+                      value: _signCaptureAllowed,
+                      onChanged: (val) {
+                        if (!mounted) return;
+                        setState(() => _signCaptureAllowed = val);
+                        setSheetState(() {});
+                        if (val && !ref.read(captionsEnabledProvider)) {
+                          ref.read(captionsEnabledProvider.notifier).set(true);
+                        }
+                        _syncSignCapture(
+                          captionsEnabled: ref.read(captionsEnabledProvider),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   Future<void> _switchCamera() async {
@@ -379,139 +538,176 @@ class _CallPageState extends ConsumerState<CallPage> {
     final bool isOutgoingRinging =
         liveCall.status == CallStatus.ringing && liveCall.callerId == userId;
 
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: SafeArea(
-        child: Stack(
-          children: [
-            if (state is CallSessionFailed)
-              Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(
-                    'Couldn\'t join the call: ${state.message}',
-                    style: const TextStyle(color: Colors.white),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              )
-            else if (isOutgoingRinging || !widget.call.isVideo && !_cameraOn)
-              _AudioOrRingingView(
-                peer: peer,
-                isGroup: liveCall.isGroup,
-                isVideo: liveCall.isVideo,
-                statusText: isOutgoingRinging
-                    ? 'Ringing…'
-                    : (state is CallSessionConnected
-                          ? _formatElapsed(_elapsed)
-                          : 'Connecting…'),
-              )
-            else if (state is CallSessionConnected)
-              _ParticipantGrid(room: state.room, peerName: peer?.displayName)
-            else
-              _AudioOrRingingView(
-                peer: peer,
-                isGroup: liveCall.isGroup,
-                isVideo: liveCall.isVideo,
-                statusText: 'Connecting…',
-              ),
-
-            if (state is CallSessionConnected &&
-                !isOutgoingRinging &&
-                liveCall.status == CallStatus.active)
-              Positioned(
-                top: 12,
-                left: 16,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: Colors.black54,
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Text(
-                    _formatElapsed(_elapsed),
-                    style: const TextStyle(color: Colors.white, fontSize: 13),
-                  ),
-                ),
-              ),
-
-            if (state is CallSessionConnected &&
-                _cameraOn &&
-                !isOutgoingRinging)
-              Positioned(
-                top: 12,
-                right: 12,
-                child: Semantics(
-                  button: true,
-                  label: 'Switch camera',
-                  enabled: !_isSwitchingCamera,
-                  child: IconButton.filled(
-                    style: IconButton.styleFrom(
-                      backgroundColor: Colors.black54,
-                      foregroundColor: Colors.white,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        unawaited(_finishAndClose(userId: userId));
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: SafeArea(
+          child: Stack(
+            children: [
+              if (state is CallSessionFailed)
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      'Couldn\'t join the call: ${state.message}',
+                      style: const TextStyle(color: Colors.white),
+                      textAlign: TextAlign.center,
                     ),
-                    icon: const Icon(Icons.cameraswitch_rounded),
-                    tooltip: 'Switch camera',
-                    onPressed: _isSwitchingCamera ? null : _switchCamera,
+                  ),
+                )
+              else if (isOutgoingRinging ||
+                  (!widget.call.isVideo && !_cameraOn))
+                _AudioOrRingingView(
+                  peer: peer,
+                  isGroup: liveCall.isGroup,
+                  isVideo: liveCall.isVideo,
+                  statusText: isOutgoingRinging
+                      ? 'Ringing…'
+                      : (state is CallSessionConnected
+                            ? _formatElapsed(_elapsed)
+                            : 'Connecting…'),
+                )
+              else if (state is CallSessionConnected)
+                _ParticipantGrid(room: state.room, peerName: peer?.displayName)
+              else
+                _AudioOrRingingView(
+                  peer: peer,
+                  isGroup: liveCall.isGroup,
+                  isVideo: liveCall.isVideo,
+                  statusText: 'Connecting…',
+                ),
+
+              if (state is CallSessionConnected &&
+                  !isOutgoingRinging &&
+                  liveCall.status == CallStatus.active)
+                Positioned(
+                  top: 12,
+                  left: 16,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Text(
+                      _formatElapsed(_elapsed),
+                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                    ),
                   ),
                 ),
-              ),
 
-            if (captionsEnabled && captions.isNotEmpty)
+              if (state is CallSessionConnected && !isOutgoingRinging)
+                Positioned(
+                  top: 12,
+                  right: 12,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Semantics(
+                        button: true,
+                        label: 'Caption settings',
+                        child: IconButton.filled(
+                          style: IconButton.styleFrom(
+                            backgroundColor: Colors.black54,
+                            foregroundColor: Colors.white,
+                          ),
+                          icon: const Icon(Icons.tune_rounded),
+                          tooltip: 'Caption settings',
+                          onPressed: _showCaptionSettingsSheet,
+                        ),
+                      ),
+                      if (_cameraOn) ...[
+                        const SizedBox(width: 8),
+                        Semantics(
+                          button: true,
+                          label: 'Switch camera',
+                          enabled: !_isSwitchingCamera,
+                          child: IconButton.filled(
+                            style: IconButton.styleFrom(
+                              backgroundColor: Colors.black54,
+                              foregroundColor: Colors.white,
+                            ),
+                            icon: const Icon(Icons.cameraswitch_rounded),
+                            tooltip: 'Switch camera',
+                            onPressed: _isSwitchingCamera
+                                ? null
+                                : _switchCamera,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+
+              if (captionsEnabled && captions.isNotEmpty)
+                Positioned(
+                  bottom: 110,
+                  left: 16,
+                  right: 16,
+                  child: Semantics(
+                    liveRegion: true,
+                    child: _CaptionsOverlay(
+                      captions: captions,
+                      fontSize: _captionFontSize,
+                      highContrast: _captionHighContrast,
+                    ),
+                  ),
+                ),
+
               Positioned(
-                bottom: 110,
-                left: 16,
-                right: 16,
-                child: Semantics(
-                  liveRegion: true,
-                  child: _CaptionsOverlay(captions: captions),
+                bottom: 24,
+                left: 0,
+                right: 0,
+                child: _CallControls(
+                  micOn: _micOn,
+                  speakerOn: _speakerOn,
+                  cameraOn: _cameraOn,
+                  captionsOn: captionsEnabled,
+                  onToggleMic: () {
+                    final bool nextMicOn = !_micOn;
+                    setState(() => _micOn = nextMicOn);
+                    ref
+                        .read(callSessionControllerProvider.notifier)
+                        .toggleMicrophone(nextMicOn);
+                    if (ref.read(captionsEnabledProvider)) {
+                      if (nextMicOn) {
+                        unawaited(_captionService?.start());
+                      } else {
+                        unawaited(_captionService?.stop());
+                      }
+                    }
+                  },
+                  onToggleSpeaker: () {
+                    final bool nextSpeaker = !_speakerOn;
+                    setState(() => _speakerOn = nextSpeaker);
+                    ref
+                        .read(callSessionControllerProvider.notifier)
+                        .setSpeakerEnabled(nextSpeaker);
+                  },
+                  onToggleCamera: () {
+                    final bool nextCameraOn = !_cameraOn;
+                    setState(() => _cameraOn = nextCameraOn);
+                    ref
+                        .read(callSessionControllerProvider.notifier)
+                        .toggleCamera(nextCameraOn);
+                    _syncSignCapture(
+                      captionsEnabled: ref.read(captionsEnabledProvider),
+                    );
+                  },
+                  onToggleCaptions: () => _toggleCaptions(!captionsEnabled),
+                  onHangUp: () => _finishAndClose(userId: userId),
                 ),
               ),
-
-            Positioned(
-              bottom: 24,
-              left: 0,
-              right: 0,
-              child: _CallControls(
-                micOn: _micOn,
-                speakerOn: _speakerOn,
-                cameraOn: _cameraOn,
-                captionsOn: captionsEnabled,
-                onToggleMic: () {
-                  final bool nextMicOn = !_micOn;
-                  setState(() => _micOn = nextMicOn);
-                  ref
-                      .read(callSessionControllerProvider.notifier)
-                      .toggleMicrophone(nextMicOn);
-                  if (captionsEnabled) {
-                    if (nextMicOn) {
-                      unawaited(_captionService?.start());
-                    } else {
-                      unawaited(_captionService?.stop());
-                    }
-                  }
-                },
-                onToggleSpeaker: () {
-                  final bool nextSpeaker = !_speakerOn;
-                  setState(() => _speakerOn = nextSpeaker);
-                  ref
-                      .read(callSessionControllerProvider.notifier)
-                      .setSpeakerEnabled(nextSpeaker);
-                },
-                onToggleCamera: () {
-                  setState(() => _cameraOn = !_cameraOn);
-                  ref
-                      .read(callSessionControllerProvider.notifier)
-                      .toggleCamera(_cameraOn);
-                },
-                onToggleCaptions: () => _toggleCaptions(!captionsEnabled),
-                onHangUp: () => _finishAndClose(userId: userId),
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -598,10 +794,26 @@ class _ParticipantGrid extends StatelessWidget {
       itemBuilder: (context, index) {
         final Participant participant = participants[index];
         final bool isLocal = participant == room.localParticipant;
-        return _ParticipantTile(
+        if (isLocal) {
+          return _ParticipantTile(
+            key: ValueKey(participant.identity),
+            participant: participant,
+            label: 'You',
+          );
+        }
+        return Consumer(
           key: ValueKey(participant.identity),
-          participant: participant,
-          label: isLocal ? 'You' : (peerName ?? 'Participant'),
+          builder: (context, ref, _) {
+            final String? resolvedName = ref
+                .watch(callPeerProfileProvider(participant.identity))
+                .value
+                ?.displayName;
+            final String label =
+                (resolvedName != null && resolvedName.trim().isNotEmpty)
+                ? resolvedName.trim()
+                : (peerName ?? 'Participant');
+            return _ParticipantTile(participant: participant, label: label);
+          },
         );
       },
     );
@@ -658,9 +870,13 @@ class _ParticipantTile extends StatelessWidget {
                     ),
                     const SizedBox(width: 4),
                   ],
-                  Text(
-                    label,
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                    ),
                   ),
                 ],
               ),
@@ -673,9 +889,15 @@ class _ParticipantTile extends StatelessWidget {
 }
 
 class _CaptionsOverlay extends StatelessWidget {
-  const _CaptionsOverlay({required this.captions});
+  const _CaptionsOverlay({
+    required this.captions,
+    required this.fontSize,
+    required this.highContrast,
+  });
 
   final Map<String, CaptionLine> captions;
+  final double fontSize;
+  final bool highContrast;
 
   @override
   Widget build(BuildContext context) {
@@ -683,48 +905,56 @@ class _CaptionsOverlay extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.7),
+        color: highContrast
+            ? Colors.black
+            : Colors.black.withValues(alpha: 0.72),
         borderRadius: BorderRadius.circular(12),
+        border: highContrast
+            ? Border.all(color: const Color(0xFFFFEE58), width: 2)
+            : null,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: lines
-            .map(
-              (line) => Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (line.source == CaptionSource.signLanguageGuess)
-                      const Padding(
-                        padding: EdgeInsets.only(right: 6),
-                        child: Icon(
-                          Icons.back_hand_outlined,
-                          size: 16,
-                          color: Colors.amber,
-                        ),
-                      ),
-                    Flexible(
-                      child: Text(
-                        line.text,
-                        style: TextStyle(
-                          color: line.source == CaptionSource.signLanguageGuess
-                              ? Colors.amber.shade200
-                              : Colors.white,
-                          fontSize: 18,
-                          fontStyle:
-                              line.source == CaptionSource.signLanguageGuess
-                              ? FontStyle.italic
-                              : FontStyle.normal,
-                        ),
-                      ),
+        children: lines.map((line) {
+          final bool isSign = line.source == CaptionSource.signLanguageGuess;
+          final Color textColor = highContrast
+              ? (isSign ? Colors.white : const Color(0xFFFFEE58))
+              : (isSign ? Colors.amber.shade200 : Colors.white);
+
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isSign)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Icon(
+                      Icons.back_hand_outlined,
+                      size: 16,
+                      color: highContrast
+                          ? const Color(0xFFFFEE58)
+                          : Colors.amber,
                     ),
-                  ],
+                  ),
+                Flexible(
+                  child: Text(
+                    line.text,
+                    style: TextStyle(
+                      color: textColor,
+                      fontSize: fontSize,
+                      fontWeight: highContrast
+                          ? FontWeight.w700
+                          : FontWeight.w400,
+                      fontStyle: isSign ? FontStyle.italic : FontStyle.normal,
+                    ),
+                  ),
                 ),
-              ),
-            )
-            .toList(),
+              ],
+            ),
+          );
+        }).toList(),
       ),
     );
   }

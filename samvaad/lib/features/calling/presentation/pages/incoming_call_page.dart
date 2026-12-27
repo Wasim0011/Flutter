@@ -9,6 +9,7 @@ import '../../data/services/call_tone_player.dart';
 import '../../domain/entities/call.dart';
 import '../providers/call_providers.dart';
 import '../providers/incoming_call_providers.dart';
+import 'package:flutter/services.dart';
 
 class IncomingCallPage extends ConsumerStatefulWidget {
   const IncomingCallPage({required this.call, super.key});
@@ -23,11 +24,18 @@ class _IncomingCallPageState extends ConsumerState<IncomingCallPage> {
   final CallTonePlayer _tonePlayer = CallTonePlayer();
   bool _requesting = false;
   bool _closing = false;
+  static const MethodChannel _callScreenChannel = MethodChannel(
+    'com.samvaad.samvaad/call_screen',
+  );
 
   @override
   void initState() {
     super.initState();
-    unawaited(_tonePlayer.playRingtone());
+    unawaited(
+      _callScreenChannel
+          .invokeMethod<void>('setCallWakeEnabled', {'enabled': true})
+          .catchError((_) {}),
+    );
   }
 
   void _closeScreen() {
@@ -84,7 +92,11 @@ class _IncomingCallPageState extends ConsumerState<IncomingCallPage> {
 
   @override
   void dispose() {
-    unawaited(_tonePlayer.dispose());
+    unawaited(
+      _callScreenChannel
+          .invokeMethod<void>('setCallWakeEnabled', {'enabled': false})
+          .catchError((_) {}),
+    );
     super.dispose();
   }
 

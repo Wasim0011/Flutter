@@ -50,3 +50,6 @@ app.*.map.json
 # Release signing — never commit real credentials
 android/key.properties
 android/app/samvaad-release.jks
+
+# Dart defines / secrets
+dart_defines.json
