@@ -752,6 +752,10 @@ class FirestoreChatRepository implements ChatRepository {
         data['deletedFor'] as List? ?? const <String>[],
       ),
       deletedForEveryone: (data['deletedForEveryone'] as bool?) ?? false,
+      callId: data['callId'] as String?,
+      callType: data['callType'] as String?,
+      callStatus: data['callStatus'] as String?,
+      callDurationSeconds: (data['callDurationSeconds'] as num?)?.toInt(),
     );
   }
 }

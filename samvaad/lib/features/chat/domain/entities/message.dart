@@ -10,6 +10,8 @@ enum MessageDeliveryStatus {
   read,
 }
 
+enum MessageType { text, image, audio, call }
+
 /// A single message within a conversation.
 class Message {
   const Message({
@@ -22,6 +24,10 @@ class Message {
     this.imageUrl,
     this.audioUrl,
     this.audioDurationMs,
+    this.callId,
+    this.callType,
+    this.callStatus,
+    this.callDurationSeconds,
     this.deliveredTo = const <String>[],
     this.readBy = const <String>[],
     this.replyToMessageId,
@@ -38,6 +44,13 @@ class Message {
   final String text;
   final DateTime sentAt;
   final MessageType type;
+  final String? callId;
+  final String? callType;
+  final String? callStatus;
+  final int? callDurationSeconds;
+
+  bool get isCall => type == MessageType.call;
+  bool get isVideoCall => callType != 'voice';
 
   /// Download URL when [type] is [MessageType.image].
   final String? imageUrl;
@@ -93,6 +106,15 @@ class Message {
     if (isAudio) {
       final String transcript = text.trim();
       return transcript.isNotEmpty ? '🎤 $transcript' : '🎤 Voice message';
+    }
+    if (isCall) {
+      final String kind = isVideoCall ? 'video call' : 'voice call';
+      return switch (callStatus) {
+        'missed' => 'Missed $kind',
+        'declined' => 'Declined $kind',
+        'cancelled' => 'Cancelled $kind',
+        _ => isVideoCall ? 'Video call' : 'Voice call',
+      };
     }
     return text;
   }
@@ -177,7 +199,7 @@ class Message {
       'Message(id: $id, senderId: $senderId, type: $type, text: $text, sentAt: $sentAt)';
 }
 
-enum MessageType { text, image, audio }
+// enum MessageType { text, image, audio }
 
 bool _listEquals(List<String> a, List<String> b) {
   if (a.length != b.length) return false;

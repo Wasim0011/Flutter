@@ -34,6 +34,8 @@ import '../widgets/message_status_icon.dart';
 import '../widgets/typing_indicator_bubble.dart';
 import '../widgets/voice_message_player.dart';
 import '../widgets/voice_recorder_bar.dart';
+import 'package:permission_handler/permission_handler.dart';
+import '../../../calling/domain/entities/call.dart';
 
 final conversationDetailsProvider = StreamProvider.autoDispose
     .family<Conversation?, String>((ref, conversationId) {
@@ -633,11 +635,31 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     );
   }
 
-  Future<void> _startCall(String currentUserId) async {
+  Future<void> _startCall(
+    String currentUserId, {
+    CallType callType = CallType.video,
+  }) async {
+    final List<Permission> needed = callType == CallType.video
+        ? <Permission>[Permission.camera, Permission.microphone]
+        : <Permission>[Permission.microphone];
+    final statuses = await needed.request();
+    if (!mounted) return;
+    if (!statuses.values.every((s) => s.isGranted)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            callType == CallType.video
+                ? 'Camera and microphone access are required to call.'
+                : 'Microphone access is required to call.',
+          ),
+        ),
+      );
+      return;
+    }
+
     final conversationResult = await _chatRepository.getConversationById(
       widget.conversationId,
     );
-
     if (!mounted) return;
 
     conversationResult.fold(
@@ -651,10 +673,9 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
               callerId: currentUserId,
               calleeIds: calleeIds,
               conversationId: widget.conversationId,
+              callType: callType,
             );
-
         if (!mounted) return;
-
         callResult.fold(
           onSuccess: (call) => context.push(AppRoutes.call, extra: call),
           onFailure: (failure) => ScaffoldMessenger.of(context).showSnackBar(
@@ -980,9 +1001,16 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         ),
         actions: <Widget>[
           IconButton(
+            icon: const Icon(Icons.call_outlined),
+            tooltip: 'Start voice call',
+            onPressed: () =>
+                _startCall(currentUserId, callType: CallType.voice),
+          ),
+          IconButton(
             icon: const Icon(Icons.videocam_outlined),
             tooltip: 'Start video call',
-            onPressed: () => _startCall(currentUserId),
+            onPressed: () =>
+                _startCall(currentUserId, callType: CallType.video),
           ),
           PopupMenuButton<String>(
             tooltip: 'Chat options',
@@ -1125,7 +1153,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                           );
 
                       final Widget bubble = _SwipeableMessageTile(
-                        canReply: !message.deletedForEveryone,
+                        canReply:
+                            !message.deletedForEveryone && !message.isCall,
                         onSwipeReply: () => _startReply(message),
                         child: _MessageBubble(
                           message: message,
@@ -1141,6 +1170,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                             message.replyToSenderId,
                             currentUserId,
                           ),
+                          onCallBack: (callType) =>
+                              _startCall(currentUserId, callType: callType),
                           voicePlaybackController: widget.voicePlaybackFactory
                               ?.call(message),
                           onLongPress: () => showMessageActionSheet(
@@ -1517,6 +1548,7 @@ class _MessageBubble extends StatelessWidget {
     required this.onLongPress,
     required this.onTapReactionChip,
     this.voicePlaybackController,
+    this.onCallBack,
   });
 
   final Message message;
@@ -1529,6 +1561,7 @@ class _MessageBubble extends StatelessWidget {
   final VoidCallback onLongPress;
   final ValueChanged<String> onTapReactionChip;
   final VoicePlaybackController? voicePlaybackController;
+  final ValueChanged<CallType>? onCallBack;
 
   @override
   Widget build(BuildContext context) {
@@ -1665,6 +1698,14 @@ class _MessageBubble extends StatelessWidget {
                           ),
                         ],
                       )
+                    else if (!isDeleted && message.isCall)
+                      _CallHistoryContent(
+                        message: message,
+                        isMine: isMine,
+                        textColor: textColor,
+                        subtitleColor: timestampColor,
+                        onCallBack: onCallBack,
+                      )
                     else if (showAudio)
                       VoiceMessagePlayer(
                         audioUrl: message.audioUrl!,
@@ -1766,7 +1807,9 @@ class _MessageBubble extends StatelessWidget {
                                 color: timestampColor,
                               ),
                             ),
-                          if (isMine && !isDeleted) ...<Widget>[
+                          if (isMine &&
+                              !isDeleted &&
+                              !message.isCall) ...<Widget>[
                             const SizedBox(width: 4),
                             MessageStatusIcon(
                               status: message.statusFor(
@@ -1823,6 +1866,112 @@ class _MessageBubble extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _CallHistoryContent extends StatelessWidget {
+  const _CallHistoryContent({
+    required this.message,
+    required this.isMine,
+    required this.textColor,
+    required this.subtitleColor,
+    this.onCallBack,
+  });
+
+  final Message message;
+  final bool isMine;
+  final Color textColor;
+  final Color subtitleColor;
+  final ValueChanged<CallType>? onCallBack;
+
+  String _formatDuration(int seconds) {
+    if (seconds < 60) return '$seconds sec';
+    final int hours = seconds ~/ 3600;
+    final int minutes = (seconds % 3600) ~/ 60;
+    final int rem = seconds % 60;
+    if (hours > 0) return '$hours hr $minutes min';
+    return rem > 0 ? '$minutes min $rem sec' : '$minutes min';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final bool isVideo = message.isVideoCall;
+    final String kind = isVideo ? 'video call' : 'voice call';
+    final String status = message.callStatus ?? 'ended';
+    final bool isMissedOrDeclined =
+        status == 'declined' ||
+        (!isMine && (status == 'missed' || status == 'cancelled'));
+
+    final String title = switch (status) {
+      'missed' => isMine ? 'No answer' : 'Missed $kind',
+      'declined' => isMine ? 'Call declined' : 'Declined $kind',
+      'cancelled' => isMine ? 'Cancelled $kind' : 'Missed $kind',
+      _ => isMine ? 'Outgoing $kind' : 'Incoming $kind',
+    };
+
+    final String subtitle = status == 'ended'
+        ? _formatDuration(message.callDurationSeconds ?? 0)
+        : (isVideo ? 'Video call' : 'Voice call');
+
+    final IconData directionIcon = isMissedOrDeclined
+        ? (isMine ? Icons.call_missed_outgoing : Icons.call_missed)
+        : (isMine ? Icons.call_made : Icons.call_received);
+
+    final Color accentColor = isMissedOrDeclined
+        ? theme.colorScheme.error
+        : textColor;
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            color: accentColor.withValues(alpha: 0.14),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(directionIcon, size: 20, color: accentColor),
+        ),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                title,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: accentColor,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                subtitle,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: subtitleColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        IconButton(
+          visualDensity: VisualDensity.compact,
+          tooltip: isVideo ? 'Call back (video)' : 'Call back (voice)',
+          icon: Icon(
+            isVideo ? Icons.videocam_outlined : Icons.call_outlined,
+            color: theme.colorScheme.primary,
+            size: 20,
+          ),
+          onPressed: onCallBack == null
+              ? null
+              : () => onCallBack!(isVideo ? CallType.video : CallType.voice),
+        ),
+      ],
     );
   }
 }
