@@ -18,6 +18,7 @@ import 'package:samvaad/features/chat/presentation/pages/conversation_page.dart'
 import 'package:samvaad/features/chat/presentation/providers/chat_providers.dart';
 import 'package:samvaad/features/chat/presentation/widgets/message_status_icon.dart';
 import 'dart:typed_data';
+import 'package:samvaad/features/calling/domain/entities/call.dart';
 
 class _NoopPushNotificationService implements PushNotificationService {
   @override
@@ -26,6 +27,8 @@ class _NoopPushNotificationService implements PushNotificationService {
     required String? Function() activeConversationIdReader,
     required void Function(String conversationId, String title)
     onOpenConversation,
+    void Function(Call call)? onOpenIncomingCall,
+    void Function(Call call)? onAcceptCall,
   }) async {}
 
   @override

@@ -11,6 +11,9 @@ class IncomingCallGate extends ConsumerStatefulWidget {
 
   final Widget child;
 
+  static final Set<String> _handledCallIds = <String>{};
+  static void markHandled(String callId) => _handledCallIds.add(callId);
+
   @override
   ConsumerState<IncomingCallGate> createState() => _IncomingCallGateState();
 }

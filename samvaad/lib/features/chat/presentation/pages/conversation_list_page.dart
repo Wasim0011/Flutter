@@ -13,6 +13,8 @@ import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../domain/entities/conversation.dart';
 import '../controllers/conversation_list_controller.dart';
 import '../providers/chat_providers.dart';
+import 'package:permission_handler/permission_handler.dart';
+import '../../../calling/presentation/widgets/incoming_call_gate.dart';
 
 class ConversationListPage extends ConsumerStatefulWidget {
   const ConversationListPage({super.key});
@@ -30,6 +32,7 @@ class _ConversationListPageState extends ConsumerState<ConversationListPage> {
     _boundNotificationUserId = userId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      final GoRouter? router = GoRouter.maybeOf(context);
       unawaited(
         ref
             .read(pushNotificationServiceProvider)
@@ -46,6 +49,28 @@ class _ConversationListPageState extends ConsumerState<ConversationListPage> {
                     'title': title,
                   },
                 );
+              },
+              onOpenIncomingCall: (call) {
+                IncomingCallGate.markHandled(call.id);
+                if (router == null) return;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  router.push(AppRoutes.incomingCall, extra: call);
+                });
+              },
+              onAcceptCall: (call) {
+                IncomingCallGate.markHandled(call.id);
+                if (router == null) return;
+                WidgetsBinding.instance.addPostFrameCallback((_) async {
+                  final List<Permission> needed = call.isVideo
+                      ? <Permission>[Permission.camera, Permission.microphone]
+                      : <Permission>[Permission.microphone];
+                  final statuses = await needed.request();
+                  if (statuses.values.every((s) => s.isGranted)) {
+                    await router.push(AppRoutes.call, extra: call);
+                  } else {
+                    await router.push(AppRoutes.incomingCall, extra: call);
+                  }
+                });
               },
             ),
       );
