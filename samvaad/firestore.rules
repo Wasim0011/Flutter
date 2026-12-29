@@ -115,5 +115,17 @@ service cloud.firestore {
 
       allow delete: if false;
     }
+
+    match /users/{userId}/blocked/{targetId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    match /reports/{reportId} {
+      allow create: if request.auth != null
+        && request.resource.data.reporterId == request.auth.uid
+        && request.resource.data.targetUserId is string
+        && request.resource.data.reason is string;
+      allow read, update, delete: if false;
+    }
   }
 }

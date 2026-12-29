@@ -40,4 +40,6 @@ abstract final class AppRoutes {
 
   static const String chatWallpaper = '/home/conversation/wallpaper';
   static const String chatWallpaperName = 'chatWallpaper';
+
+  static const String calls = '/calls';
 }

@@ -8,6 +8,7 @@ import '../../features/auth/presentation/pages/phone_entry_page.dart';
 import '../../features/auth/presentation/providers/app_session.dart';
 import '../../features/calling/domain/entities/call.dart';
 import '../../features/calling/presentation/pages/call_page.dart';
+import '../../features/calling/presentation/pages/calls_tab_page.dart';
 import '../../features/calling/presentation/pages/incoming_call_page.dart';
 import '../../features/chat/presentation/pages/conversation_list_page.dart';
 import '../../features/chat/presentation/pages/conversation_page.dart';
@@ -168,6 +169,10 @@ GoRouter appRouter(Ref ref) {
         path: AppRoutes.call,
         name: AppRoutes.callName,
         builder: (context, state) => CallPage(call: state.extra! as Call),
+      ),
+      GoRoute(
+        path: AppRoutes.calls,
+        builder: (context, state) => const CallsTabPage(),
       ),
     ],
   );

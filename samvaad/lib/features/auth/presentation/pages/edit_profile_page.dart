@@ -1,13 +1,14 @@
 import 'dart:io';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/widgets/app_sign_out_button.dart';
 import '../../../../core/widgets/avatar_preview_dialog.dart';
 import '../../../../core/widgets/user_avatar.dart';
+import '../../../safety/data/safety_service.dart';
 import '../../domain/entities/app_user.dart';
 import '../controllers/edit_profile_controller.dart';
 import '../controllers/onboarding_controller.dart';
@@ -39,6 +40,27 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
     _prefilled = true;
     _nameController.text = name ?? '';
     _bioController.text = bio ?? '';
+  }
+
+  Future<void> _updatePrivacy({
+    required String userId,
+    bool? showReadReceipts,
+    bool? showOnlineStatus,
+  }) async {
+    try {
+      await ref
+          .read(safetyServiceProvider)
+          .updatePrivacySettings(
+        userId: userId,
+        showReadReceipts: showReadReceipts,
+        showOnlineStatus: showOnlineStatus,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Couldn\'t update privacy setting: $e')),
+      );
+    }
   }
 
   Future<void> _pickCropAndUpload({
@@ -208,13 +230,19 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
       _prefillIfNeeded(nameAsync.value, bioAsync.value);
     }
 
+    final AsyncValue<UserPrivacySettings> privacyAsync = ref.watch(
+      userPrivacyProvider(userId),
+    );
+    final UserPrivacySettings privacy =
+        privacyAsync.value ?? const UserPrivacySettings();
+
     final String? photoUrl = ref.watch(userPhotoUrlProvider(userId)).value;
     final ProfilePhotoState photoState = ref.watch(
       profilePhotoControllerProvider,
     );
     final bool isPhotoBusy =
         photoState is ProfilePhotoUploading ||
-        photoState is ProfilePhotoRemoving;
+            photoState is ProfilePhotoRemoving;
 
     final EditProfileState state = ref.watch(editProfileControllerProvider);
     final bool isSubmitting = state is EditProfileSubmitting;
@@ -224,9 +252,9 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
         : nameAsync.value;
 
     ref.listen<EditProfileState>(editProfileControllerProvider, (
-      previous,
-      next,
-    ) {
+        previous,
+        next,
+        ) {
       if (next is EditProfileSuccess && context.mounted) {
         context.pop();
       }
@@ -249,10 +277,10 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                     onTap: isPhotoBusy
                         ? null
                         : () => _showPhotoOptions(
-                            userId: userId,
-                            photoUrl: photoUrl,
-                            displayName: resolvedName,
-                          ),
+                      userId: userId,
+                      photoUrl: photoUrl,
+                      displayName: resolvedName,
+                    ),
                     child: Stack(
                       alignment: Alignment.center,
                       children: <Widget>[
@@ -279,8 +307,8 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                                 strokeWidth: 3,
                                 color: Colors.white,
                                 value:
-                                    photoState is ProfilePhotoUploading &&
-                                        photoState.progress > 0.05
+                                photoState is ProfilePhotoUploading &&
+                                    photoState.progress > 0.05
                                     ? photoState.progress
                                     : null,
                               ),
@@ -321,10 +349,10 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                   onPressed: isPhotoBusy
                       ? null
                       : () => _showPhotoOptions(
-                          userId: userId,
-                          photoUrl: photoUrl,
-                          displayName: resolvedName,
-                        ),
+                    userId: userId,
+                    photoUrl: photoUrl,
+                    displayName: resolvedName,
+                  ),
                   child: Text(
                     photoUrl != null && photoUrl.isNotEmpty
                         ? 'Change photo'
@@ -382,21 +410,59 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                 onPressed: isSubmitting
                     ? null
                     : () => ref
-                          .read(editProfileControllerProvider.notifier)
-                          .submit(
-                            userId: userId,
-                            displayName: _nameController.text,
-                            bio: _bioController.text,
-                          ),
+                    .read(editProfileControllerProvider.notifier)
+                    .submit(
+                  userId: userId,
+                  displayName: _nameController.text,
+                  bio: _bioController.text,
+                ),
                 child: isSubmitting
                     ? const SizedBox(
-                        height: 22,
-                        width: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2.5),
-                      )
+                  height: 22,
+                  width: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2.5),
+                )
                     : const Text('Save'),
               ),
               const SizedBox(height: 32),
+              const Divider(),
+              const SizedBox(height: 20),
+              Text('Privacy', style: theme.textTheme.titleMedium),
+              const SizedBox(height: 4),
+              Text(
+                'Changes apply immediately.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Read receipts'),
+                subtitle: const Text(
+                  'Let others see when you read their messages',
+                ),
+                value: privacy.showReadReceipts,
+                onChanged: privacyAsync.isLoading
+                    ? null
+                    : (val) => _updatePrivacy(
+                  userId: userId,
+                  showReadReceipts: val,
+                ),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Online & last seen'),
+                subtitle: const Text('Show when you are online or last active'),
+                value: privacy.showOnlineStatus,
+                onChanged: privacyAsync.isLoading
+                    ? null
+                    : (val) => _updatePrivacy(
+                  userId: userId,
+                  showOnlineStatus: val,
+                ),
+              ),
+              const SizedBox(height: 24),
               const Divider(),
               const SizedBox(height: 20),
               Text('Account', style: theme.textTheme.titleMedium),

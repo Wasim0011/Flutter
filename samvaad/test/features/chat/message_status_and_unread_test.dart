@@ -19,6 +19,7 @@ import 'package:samvaad/features/chat/presentation/providers/chat_providers.dart
 import 'package:samvaad/features/chat/presentation/widgets/message_status_icon.dart';
 import 'dart:typed_data';
 import 'package:samvaad/features/calling/domain/entities/call.dart';
+import 'package:samvaad/features/safety/data/safety_service.dart';
 
 class _NoopPushNotificationService implements PushNotificationService {
   @override
@@ -359,6 +360,14 @@ void main() {
               userPhotoUrlProvider(
                 'u2',
               ).overrideWith((ref) => Stream<String?>.value(null)),
+              userPrivacyProvider('u1').overrideWith(
+                (ref) => Stream<UserPrivacySettings>.value(
+                  const UserPrivacySettings(),
+                ),
+              ),
+              blockedUserIdsProvider(
+                'u1',
+              ).overrideWith((ref) => Stream<Set<String>>.value(const <String>{})),
             ],
             child: const MaterialApp(
               home: ConversationPage(conversationId: 'c1', title: 'Wasim'),
