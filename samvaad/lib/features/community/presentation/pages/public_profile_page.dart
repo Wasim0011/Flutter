@@ -26,9 +26,9 @@ class _PublicProfilePageState extends ConsumerState<PublicProfilePage> {
     final result = await ref
         .read(chatRepositoryProvider)
         .createOrGetDirectConversation(
-      currentUserId: currentUserId,
-      otherUserId: widget.userId,
-    );
+          currentUserId: currentUserId,
+          otherUserId: widget.userId,
+        );
 
     if (!mounted) return;
     setState(() => _startingChat = false);
@@ -37,7 +37,7 @@ class _PublicProfilePageState extends ConsumerState<PublicProfilePage> {
       onSuccess: (conversation) {
         final String title =
             ref.read(publicProfileProvider(widget.userId)).value?.displayName ??
-                'Chat';
+            'Chat';
         context.pushReplacement(
           AppRoutes.conversation,
           extra: {'conversationId': conversation.id, 'title': title},
@@ -65,15 +65,15 @@ class _PublicProfilePageState extends ConsumerState<PublicProfilePage> {
           targetUserId: widget.userId,
         );
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('$displayName unblocked')),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('$displayName unblocked')));
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Couldn\'t unblock user: $e')),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('Couldn\'t unblock user: $e')));
         }
       }
       return;
@@ -111,15 +111,15 @@ class _PublicProfilePageState extends ConsumerState<PublicProfilePage> {
         targetUserId: widget.userId,
       );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$displayName blocked')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$displayName blocked')));
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Couldn\'t block user: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Couldn\'t block user: $e')));
       }
     }
   }
@@ -141,11 +141,11 @@ class _PublicProfilePageState extends ConsumerState<PublicProfilePage> {
               children: SafetyService.reportReasons
                   .map(
                     (reason) => RadioListTile<String>(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(reason),
-                  value: reason,
-                ),
-              )
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(reason),
+                      value: reason,
+                    ),
+                  )
                   .toList(),
             ),
           ),
@@ -168,10 +168,10 @@ class _PublicProfilePageState extends ConsumerState<PublicProfilePage> {
       await ref
           .read(safetyServiceProvider)
           .reportUser(
-        reporterId: currentUserId,
-        targetUserId: widget.userId,
-        reason: selected,
-      );
+            reporterId: currentUserId,
+            targetUserId: widget.userId,
+            reason: selected,
+          );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Report submitted. Thank you.')),
@@ -179,9 +179,9 @@ class _PublicProfilePageState extends ConsumerState<PublicProfilePage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Couldn\'t submit report: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Couldn\'t submit report: $e')));
       }
     }
   }
@@ -196,66 +196,65 @@ class _PublicProfilePageState extends ConsumerState<PublicProfilePage> {
     final bool isSelf = currentUserId == widget.userId;
     final Set<String> blockedIds = (!isSelf && currentUserId != null)
         ? (ref.watch(blockedUserIdsProvider(currentUserId)).value ??
-        const <String>{})
+              const <String>{})
         : const <String>{};
     final bool isBlocked = blockedIds.contains(widget.userId);
-    final String displayName =
-        profileAsync.value?.displayName ?? 'this user';
+    final String displayName = profileAsync.value?.displayName ?? 'this user';
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Profile'),
         actions: (!isSelf && currentUserId != null)
             ? <Widget>[
-          PopupMenuButton<String>(
-            tooltip: 'More options',
-            onSelected: (value) {
-              if (value == 'block_toggle') {
-                _toggleBlockUser(
-                  currentUserId: currentUserId,
-                  displayName: displayName,
-                  currentlyBlocked: isBlocked,
-                );
-              } else if (value == 'report') {
-                _showReportDialog(currentUserId);
-              }
-            },
-            itemBuilder: (context) => <PopupMenuEntry<String>>[
-              PopupMenuItem<String>(
-                value: 'block_toggle',
-                child: Row(
-                  children: <Widget>[
-                    Icon(
-                      isBlocked
-                          ? Icons.lock_open_outlined
-                          : Icons.block_outlined,
-                      size: 20,
+                PopupMenuButton<String>(
+                  tooltip: 'More options',
+                  onSelected: (value) {
+                    if (value == 'block_toggle') {
+                      _toggleBlockUser(
+                        currentUserId: currentUserId,
+                        displayName: displayName,
+                        currentlyBlocked: isBlocked,
+                      );
+                    } else if (value == 'report') {
+                      _showReportDialog(currentUserId);
+                    }
+                  },
+                  itemBuilder: (context) => <PopupMenuEntry<String>>[
+                    PopupMenuItem<String>(
+                      value: 'block_toggle',
+                      child: Row(
+                        children: <Widget>[
+                          Icon(
+                            isBlocked
+                                ? Icons.lock_open_outlined
+                                : Icons.block_outlined,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 12),
+                          Text(isBlocked ? 'Unblock user' : 'Block user'),
+                        ],
+                      ),
                     ),
-                    const SizedBox(width: 12),
-                    Text(isBlocked ? 'Unblock user' : 'Block user'),
+                    PopupMenuItem<String>(
+                      value: 'report',
+                      child: Row(
+                        children: <Widget>[
+                          Icon(
+                            Icons.flag_outlined,
+                            size: 20,
+                            color: theme.colorScheme.error,
+                          ),
+                          const SizedBox(width: 12),
+                          Text(
+                            'Report user',
+                            style: TextStyle(color: theme.colorScheme.error),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
-              ),
-              PopupMenuItem<String>(
-                value: 'report',
-                child: Row(
-                  children: <Widget>[
-                    Icon(
-                      Icons.flag_outlined,
-                      size: 20,
-                      color: theme.colorScheme.error,
-                    ),
-                    const SizedBox(width: 12),
-                    Text(
-                      'Report user',
-                      style: TextStyle(color: theme.colorScheme.error),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ]
+              ]
             : null,
       ),
       body: profileAsync.when(
@@ -312,12 +311,12 @@ class _PublicProfilePageState extends ConsumerState<PublicProfilePage> {
                             : () => _message(currentUserId),
                         icon: _startingChat
                             ? const SizedBox(
-                          height: 18,
-                          width: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                          ),
-                        )
+                                height: 18,
+                                width: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
                             : const Icon(Icons.chat_bubble_outline),
                         label: const Text('Message'),
                       ),

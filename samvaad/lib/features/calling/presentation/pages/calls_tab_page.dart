@@ -11,9 +11,9 @@ import '../providers/call_providers.dart';
 import '../providers/incoming_call_providers.dart';
 
 final callHistoryProvider = StreamProvider.family<List<Call>, String>((
-    ref,
-    userId,
-    ) {
+  ref,
+  userId,
+) {
   return FirebaseFirestore.instance
       .collection('calls')
       .where('participantIds', arrayContains: userId)
@@ -21,39 +21,37 @@ final callHistoryProvider = StreamProvider.family<List<Call>, String>((
       .limit(50)
       .snapshots()
       .map((snap) {
-    return snap.docs.map((doc) {
-      final Map<String, dynamic> data = doc.data();
-      final String statusName = (data['status'] as String?) ?? 'ended';
-      final CallStatus status = CallStatus.values.firstWhere(
+        return snap.docs.map((doc) {
+          final Map<String, dynamic> data = doc.data();
+          final String statusName = (data['status'] as String?) ?? 'ended';
+          final CallStatus status = CallStatus.values.firstWhere(
             (s) => s.name == statusName,
-        orElse: () => CallStatus.ended,
-      );
-      final String callTypeName = (data['callType'] as String?) ?? 'video';
-      final String convId = (data['conversationId'] as String?) ?? '';
+            orElse: () => CallStatus.ended,
+          );
+          final String callTypeName = (data['callType'] as String?) ?? 'video';
+          final String convId = (data['conversationId'] as String?) ?? '';
 
-      return Call(
-        id: doc.id,
-        roomName: (data['roomName'] as String?) ?? doc.id,
-        callerId: (data['callerId'] as String?) ?? '',
-        participantIds:
-        (data['participantIds'] as List?)
-            ?.whereType<String>()
-            .toList() ??
-            const <String>[],
-        status: status,
-        callType: callTypeName == 'voice'
-            ? CallType.voice
-            : CallType.video,
-        createdAt:
-        (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
-        conversationId: convId.isEmpty ? null : convId,
-        answeredAt: (data['answeredAt'] as Timestamp?)?.toDate(),
-        endedAt: (data['endedAt'] as Timestamp?)?.toDate(),
-        endedBy: data['endedBy'] as String?,
-        durationSeconds: (data['durationSeconds'] as num?)?.toInt() ?? 0,
-      );
-    }).toList();
-  });
+          return Call(
+            id: doc.id,
+            roomName: (data['roomName'] as String?) ?? doc.id,
+            callerId: (data['callerId'] as String?) ?? '',
+            participantIds:
+                (data['participantIds'] as List?)
+                    ?.whereType<String>()
+                    .toList() ??
+                const <String>[],
+            status: status,
+            callType: callTypeName == 'voice' ? CallType.voice : CallType.video,
+            createdAt:
+                (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+            conversationId: convId.isEmpty ? null : convId,
+            answeredAt: (data['answeredAt'] as Timestamp?)?.toDate(),
+            endedAt: (data['endedAt'] as Timestamp?)?.toDate(),
+            endedBy: data['endedBy'] as String?,
+            durationSeconds: (data['durationSeconds'] as num?)?.toInt() ?? 0,
+          );
+        }).toList();
+      });
 });
 
 class CallsTabPage extends ConsumerStatefulWidget {
@@ -74,7 +72,7 @@ class _CallsTabPageState extends ConsumerState<CallsTabPage> {
 
     final Set<String> blocked =
         ref.read(blockedUserIdsProvider(currentUserId)).value ??
-            const <String>{};
+        const <String>{};
     if (!previous.isGroup && blocked.contains(calleeIds.first)) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -104,11 +102,11 @@ class _CallsTabPageState extends ConsumerState<CallsTabPage> {
     final result = await ref
         .read(callRepositoryProvider)
         .startCall(
-      callerId: currentUserId,
-      calleeIds: calleeIds,
-      conversationId: previous.conversationId,
-      callType: previous.callType,
-    );
+          callerId: currentUserId,
+          calleeIds: calleeIds,
+          conversationId: previous.conversationId,
+          callType: previous.callType,
+        );
     if (!mounted) return;
 
     result.fold(
@@ -167,11 +165,11 @@ class _CallsTabPageState extends ConsumerState<CallsTabPage> {
               data: (allCalls) {
                 final List<Call> calls = _missedOnly
                     ? allCalls.where((c) {
-                  final bool isIncoming = c.callerId != userId;
-                  return isIncoming &&
-                      (c.status == CallStatus.missed ||
-                          c.status == CallStatus.cancelled);
-                }).toList()
+                        final bool isIncoming = c.callerId != userId;
+                        return isIncoming &&
+                            (c.status == CallStatus.missed ||
+                                c.status == CallStatus.cancelled);
+                      }).toList()
                     : allCalls;
 
                 if (calls.isEmpty) {
@@ -247,9 +245,9 @@ class _CallHistoryTile extends ConsumerWidget {
 
     final bool isMissedOrDeclined =
         call.status == CallStatus.declined ||
-            (!isMine &&
-                (call.status == CallStatus.missed ||
-                    call.status == CallStatus.cancelled));
+        (!isMine &&
+            (call.status == CallStatus.missed ||
+                call.status == CallStatus.cancelled));
 
     final IconData dirIcon = isMissedOrDeclined
         ? (isMine ? Icons.call_missed_outgoing : Icons.call_missed)

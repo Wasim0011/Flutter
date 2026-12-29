@@ -16,7 +16,7 @@ class UserPrivacySettings {
 
 class SafetyService {
   SafetyService({FirebaseFirestore? firestore})
-      : _firestore = firestore ?? FirebaseFirestore.instance;
+    : _firestore = firestore ?? FirebaseFirestore.instance;
 
   final FirebaseFirestore _firestore;
 
@@ -46,9 +46,7 @@ class SafetyService {
         .doc(currentUserId)
         .collection('blocked')
         .doc(targetUserId)
-        .set(<String, dynamic>{
-      'createdAt': FieldValue.serverTimestamp(),
-    });
+        .set(<String, dynamic>{'createdAt': FieldValue.serverTimestamp()});
   }
 
   Future<void> unblockUser({
@@ -84,10 +82,9 @@ class SafetyService {
     required String conversationId,
     required String userId,
   }) async {
-    await _firestore
-        .collection('conversations')
-        .doc(conversationId)
-        .update(<String, dynamic>{'unreadCounts.$userId': 0});
+    await _firestore.collection('conversations').doc(conversationId).update(
+      <String, dynamic>{'unreadCounts.$userId': 0},
+    );
   }
 
   Stream<UserPrivacySettings> watchPrivacySettings(String userId) {
@@ -122,17 +119,19 @@ class SafetyService {
 }
 
 final Provider<SafetyService> safetyServiceProvider = Provider<SafetyService>(
-      (ref) => SafetyService(),
+  (ref) => SafetyService(),
 );
 
 final blockedUserIdsProvider = StreamProvider.family<Set<String>, String>((
-    ref,
-    userId,
-    ) {
+  ref,
+  userId,
+) {
   return ref.watch(safetyServiceProvider).watchBlockedUserIds(userId);
 });
 
-final userPrivacyProvider =
-StreamProvider.family<UserPrivacySettings, String>((ref, userId) {
+final userPrivacyProvider = StreamProvider.family<UserPrivacySettings, String>((
+  ref,
+  userId,
+) {
   return ref.watch(safetyServiceProvider).watchPrivacySettings(userId);
 });

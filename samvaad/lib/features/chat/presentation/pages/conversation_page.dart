@@ -40,10 +40,10 @@ import '../widgets/voice_recorder_bar.dart';
 
 final conversationDetailsProvider = StreamProvider.autoDispose
     .family<Conversation?, String>((ref, conversationId) {
-  return ref
-      .watch(chatRepositoryProvider)
-      .watchConversation(conversationId);
-});
+      return ref
+          .watch(chatRepositoryProvider)
+          .watchConversation(conversationId);
+    });
 
 /// The messaging screen for one conversation.
 class ConversationPage extends ConsumerStatefulWidget {
@@ -130,8 +130,9 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       final String? userId = ref.read(authStateChangesProvider).value?.id;
       _cachedUserId = userId;
       if (userId != null) {
-        final UserPrivacySettings? privacy =
-            ref.read(userPrivacyProvider(userId)).value;
+        final UserPrivacySettings? privacy = ref
+            .read(userPrivacyProvider(userId))
+            .value;
         if (privacy != null) {
           _syncReadReceipts(
             userId: userId,
@@ -172,8 +173,8 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     final DateTime now = DateTime.now();
     final bool needsHeartbeat =
         !_isCurrentlyTyping ||
-            _lastTypingSentAt == null ||
-            now.difference(_lastTypingSentAt!) >= const Duration(seconds: 4);
+        _lastTypingSentAt == null ||
+        now.difference(_lastTypingSentAt!) >= const Duration(seconds: 4);
 
     if (needsHeartbeat) {
       _isCurrentlyTyping = true;
@@ -230,9 +231,9 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         await ref
             .read(safetyServiceProvider)
             .clearUnreadCountOnly(
-          conversationId: widget.conversationId,
-          userId: userId,
-        );
+              conversationId: widget.conversationId,
+              userId: userId,
+            );
       } catch (_) {
         if (mounted && _lastReadSyncSignature == key) {
           _lastReadSyncSignature = null;
@@ -250,7 +251,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     if (peerId == null) return false;
     final Set<String> blocked =
         ref.read(blockedUserIdsProvider(currentUserId)).value ??
-            const <String>{};
+        const <String>{};
     return blocked.contains(peerId);
   }
 
@@ -268,15 +269,15 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
           targetUserId: targetUserId,
         );
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${widget.title} unblocked')),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('${widget.title} unblocked')));
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Couldn\'t unblock user: $e')),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('Couldn\'t unblock user: $e')));
         }
       }
       return;
@@ -322,14 +323,14 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         _replyingTo = null;
         _pendingVoiceNote = null;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${widget.title} blocked')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('${widget.title} blocked')));
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Couldn\'t block user: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Couldn\'t block user: $e')));
       }
     }
   }
@@ -354,11 +355,11 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
               children: SafetyService.reportReasons
                   .map(
                     (reason) => RadioListTile<String>(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(reason),
-                  value: reason,
-                ),
-              )
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(reason),
+                      value: reason,
+                    ),
+                  )
                   .toList(),
             ),
           ),
@@ -381,11 +382,11 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       await ref
           .read(safetyServiceProvider)
           .reportUser(
-        reporterId: reporterId,
-        targetUserId: targetUserId,
-        reason: selected,
-        conversationId: widget.conversationId,
-      );
+            reporterId: reporterId,
+            targetUserId: targetUserId,
+            reason: selected,
+            conversationId: widget.conversationId,
+          );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Report submitted. Thank you.')),
@@ -393,9 +394,9 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Couldn\'t submit report: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Couldn\'t submit report: $e')));
       }
     }
   }
@@ -812,13 +813,13 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
 
     final result = deleteConversation
         ? await _chatRepository.deleteConversationForUser(
-      conversationId: widget.conversationId,
-      userId: currentUserId,
-    )
+            conversationId: widget.conversationId,
+            userId: currentUserId,
+          )
         : await _chatRepository.clearConversationHistoryForUser(
-      conversationId: widget.conversationId,
-      userId: currentUserId,
-    );
+            conversationId: widget.conversationId,
+            userId: currentUserId,
+          );
 
     if (!mounted) return;
     result.fold(
@@ -840,9 +841,9 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
   }
 
   Future<void> _startCall(
-      String currentUserId, {
-        CallType callType = CallType.video,
-      }) async {
+    String currentUserId, {
+    CallType callType = CallType.video,
+  }) async {
     if (_isDirectPeerBlocked(currentUserId)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Unblock this user to place a call.')),
@@ -880,7 +881,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
             .toList();
         final Set<String> blockedIds =
             ref.read(blockedUserIdsProvider(currentUserId)).value ??
-                const <String>{};
+            const <String>{};
         if (!conversation.isGroup &&
             calleeIds.length == 1 &&
             blockedIds.contains(calleeIds.first)) {
@@ -893,11 +894,11 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         final callResult = await ref
             .read(callRepositoryProvider)
             .startCall(
-          callerId: currentUserId,
-          calleeIds: calleeIds,
-          conversationId: widget.conversationId,
-          callType: callType,
-        );
+              callerId: currentUserId,
+              calleeIds: calleeIds,
+              conversationId: widget.conversationId,
+              callType: callType,
+            );
         if (!mounted) return;
         callResult.fold(
           onSuccess: (call) => context.push(AppRoutes.call, extra: call),
@@ -953,14 +954,14 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                     GestureDetector(
                       onTap: (photoUrl != null && photoUrl.isNotEmpty)
                           ? () {
-                        Navigator.of(sheetContext).pop();
-                        showFullScreenAvatarViewer(
-                          context: this.context,
-                          userId: otherId,
-                          photoUrl: photoUrl,
-                          displayName: widget.title,
-                        );
-                      }
+                              Navigator.of(sheetContext).pop();
+                              showFullScreenAvatarViewer(
+                                context: this.context,
+                                userId: otherId,
+                                photoUrl: photoUrl,
+                                displayName: widget.title,
+                              );
+                            }
                           : null,
                       child: UserAvatar(
                         userId: otherId,
@@ -1095,7 +1096,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
 
     final Set<String> blockedUserIds =
         ref.watch(blockedUserIdsProvider(currentUserId)).value ??
-            const <String>{};
+        const <String>{};
 
     final Conversation? conv = ref
         .watch(conversationDetailsProvider(widget.conversationId))
@@ -1113,7 +1114,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
     final DateTime now = DateTime.now();
     final List<String> activeTypers =
         conv?.activeTypingUserIds(excludeUserId: currentUserId, now: now) ??
-            const <String>[];
+        const <String>[];
     final bool isOtherTyping = activeTypers.isNotEmpty;
 
     final UserPresence? otherPresence = (!isGroup && otherId != null)
@@ -1133,7 +1134,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
 
     final ChatWallpaper wallpaper =
         ref.watch(conversationWallpaperProvider(widget.conversationId)).value ??
-            const ChatWallpaper.defaultWallpaper();
+        const ChatWallpaper.defaultWallpaper();
 
     final AsyncValue<List<Message>> messagesAsync = ref.watch(
       messageThreadProvider(widget.conversationId),
@@ -1145,7 +1146,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
         currentMessages.isNotEmpty) {
       final Message latest = currentMessages.last;
       final bool hasUnreadIncoming = currentMessages.any(
-            (m) => m.senderId != currentUserId && !m.readBy.contains(currentUserId),
+        (m) => m.senderId != currentUserId && !m.readBy.contains(currentUserId),
       );
       if (hasUnreadIncoming) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1172,233 +1173,238 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
           titleSpacing: 0,
           title: _isSearching
               ? TextField(
-            controller: _searchController,
-            autofocus: true,
-            textInputAction: TextInputAction.search,
-            decoration: const InputDecoration(
-              hintText: 'Search messages…',
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              filled: false,
-            ),
-            onChanged: (val) =>
-                setState(() => _searchQuery = val.trim().toLowerCase()),
-          )
-              : InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: () => _showConversationInfoSheet(
-              context: context,
-              currentUserId: currentUserId,
-              otherId: otherId,
-              isGroup: isGroup,
-              statusLabel: isOtherTyping ? 'Online' : headerSubtitle,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                vertical: 4,
-                horizontal: 4,
-              ),
-              child: Row(
-                children: <Widget>[
-                  Stack(
-                    clipBehavior: Clip.none,
-                    children: <Widget>[
-                      UserAvatar(
-                        userId: otherId,
-                        displayName: widget.title,
-                        isGroup: isGroup,
-                        radius: 18,
-                      ),
-                      if (isOtherOnline)
-                        Positioned(
-                          right: -1,
-                          bottom: -1,
-                          child: Container(
-                            width: 11,
-                            height: 11,
-                            decoration: BoxDecoration(
-                              color: Colors.green,
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: theme.colorScheme.surface,
-                                width: 2,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
+                  controller: _searchController,
+                  autofocus: true,
+                  textInputAction: TextInputAction.search,
+                  decoration: const InputDecoration(
+                    hintText: 'Search messages…',
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    filled: false,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
+                  onChanged: (val) =>
+                      setState(() => _searchQuery = val.trim().toLowerCase()),
+                )
+              : InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => _showConversationInfoSheet(
+                    context: context,
+                    currentUserId: currentUserId,
+                    otherId: otherId,
+                    isGroup: isGroup,
+                    statusLabel: isOtherTyping ? 'Online' : headerSubtitle,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 4,
+                      horizontal: 4,
+                    ),
+                    child: Row(
                       children: <Widget>[
-                        Text(
-                          widget.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: <Widget>[
+                            UserAvatar(
+                              userId: otherId,
+                              displayName: widget.title,
+                              isGroup: isGroup,
+                              radius: 18,
+                            ),
+                            if (isOtherOnline)
+                              Positioned(
+                                right: -1,
+                                bottom: -1,
+                                child: Container(
+                                  width: 11,
+                                  height: 11,
+                                  decoration: BoxDecoration(
+                                    color: Colors.green,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: theme.colorScheme.surface,
+                                      width: 2,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                widget.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              if (headerSubtitle != null)
+                                Text(
+                                  headerSubtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: highlightSubtitle
+                                        ? theme.colorScheme.primary
+                                        : theme.colorScheme.onSurfaceVariant,
+                                    fontWeight: highlightSubtitle
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                        if (headerSubtitle != null)
-                          Text(
-                            headerSubtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: highlightSubtitle
-                                  ? theme.colorScheme.primary
-                                  : theme.colorScheme.onSurfaceVariant,
-                              fontWeight: highlightSubtitle
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                            ),
-                          ),
                       ],
                     ),
                   ),
-                ],
-              ),
-            ),
-          ),
+                ),
           actions: _isSearching
               ? <Widget>[
-            IconButton(
-              icon: const Icon(Icons.close),
-              tooltip: 'Close search',
-              onPressed: _toggleSearch,
-            ),
-          ]
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    tooltip: 'Close search',
+                    onPressed: _toggleSearch,
+                  ),
+                ]
               : <Widget>[
-            IconButton(
-              icon: const Icon(Icons.search),
-              tooltip: 'Search messages',
-              onPressed: _toggleSearch,
-            ),
-            IconButton(
-              icon: const Icon(Icons.call_outlined),
-              tooltip: 'Start voice call',
-              onPressed: () =>
-                  _startCall(currentUserId, callType: CallType.voice),
-            ),
-            IconButton(
-              icon: const Icon(Icons.videocam_outlined),
-              tooltip: 'Start video call',
-              onPressed: () =>
-                  _startCall(currentUserId, callType: CallType.video),
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'Chat options',
-              onSelected: (value) {
-                if (value == 'wallpaper') {
-                  context.push(
-                    AppRoutes.chatWallpaper,
-                    extra: <String, String>{
-                      'conversationId': widget.conversationId,
-                      'title': widget.title,
+                  IconButton(
+                    icon: const Icon(Icons.search),
+                    tooltip: 'Search messages',
+                    onPressed: _toggleSearch,
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.call_outlined),
+                    tooltip: 'Start voice call',
+                    onPressed: () =>
+                        _startCall(currentUserId, callType: CallType.voice),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.videocam_outlined),
+                    tooltip: 'Start video call',
+                    onPressed: () =>
+                        _startCall(currentUserId, callType: CallType.video),
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: 'Chat options',
+                    onSelected: (value) {
+                      if (value == 'wallpaper') {
+                        context.push(
+                          AppRoutes.chatWallpaper,
+                          extra: <String, String>{
+                            'conversationId': widget.conversationId,
+                            'title': widget.title,
+                          },
+                        );
+                      } else if (value == 'block_toggle' && otherId != null) {
+                        _toggleBlockUser(
+                          currentUserId: currentUserId,
+                          targetUserId: otherId,
+                          currentlyBlocked: isPeerBlocked,
+                        );
+                      } else if (value == 'report' && otherId != null) {
+                        _showReportDialog(
+                          reporterId: currentUserId,
+                          targetUserId: otherId,
+                        );
+                      } else if (value == 'clear') {
+                        _confirmClearOrDelete(
+                          currentUserId: currentUserId,
+                          deleteConversation: false,
+                        );
+                      } else if (value == 'delete') {
+                        _confirmClearOrDelete(
+                          currentUserId: currentUserId,
+                          deleteConversation: true,
+                        );
+                      }
                     },
-                  );
-                } else if (value == 'block_toggle' && otherId != null) {
-                  _toggleBlockUser(
-                    currentUserId: currentUserId,
-                    targetUserId: otherId,
-                    currentlyBlocked: isPeerBlocked,
-                  );
-                } else if (value == 'report' && otherId != null) {
-                  _showReportDialog(
-                    reporterId: currentUserId,
-                    targetUserId: otherId,
-                  );
-                } else if (value == 'clear') {
-                  _confirmClearOrDelete(
-                    currentUserId: currentUserId,
-                    deleteConversation: false,
-                  );
-                } else if (value == 'delete') {
-                  _confirmClearOrDelete(
-                    currentUserId: currentUserId,
-                    deleteConversation: true,
-                  );
-                }
-              },
-              itemBuilder: (context) => <PopupMenuEntry<String>>[
-                const PopupMenuItem<String>(
-                  value: 'wallpaper',
-                  child: Row(
-                    children: <Widget>[
-                      Icon(Icons.wallpaper_outlined, size: 20),
-                      SizedBox(width: 12),
-                      Text('Wallpaper'),
+                    itemBuilder: (context) => <PopupMenuEntry<String>>[
+                      const PopupMenuItem<String>(
+                        value: 'wallpaper',
+                        child: Row(
+                          children: <Widget>[
+                            Icon(Icons.wallpaper_outlined, size: 20),
+                            SizedBox(width: 12),
+                            Text('Wallpaper'),
+                          ],
+                        ),
+                      ),
+                      if (!isGroup &&
+                          otherId != null) ...<PopupMenuEntry<String>>[
+                        PopupMenuItem<String>(
+                          value: 'block_toggle',
+                          child: Row(
+                            children: <Widget>[
+                              Icon(
+                                isPeerBlocked
+                                    ? Icons.lock_open_outlined
+                                    : Icons.block_outlined,
+                                size: 20,
+                              ),
+                              const SizedBox(width: 12),
+                              Text(
+                                isPeerBlocked ? 'Unblock user' : 'Block user',
+                              ),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem<String>(
+                          value: 'report',
+                          child: Row(
+                            children: <Widget>[
+                              Icon(
+                                Icons.flag_outlined,
+                                size: 20,
+                                color: theme.colorScheme.error,
+                              ),
+                              const SizedBox(width: 12),
+                              Text(
+                                'Report user',
+                                style: TextStyle(
+                                  color: theme.colorScheme.error,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      const PopupMenuItem<String>(
+                        value: 'clear',
+                        child: Row(
+                          children: <Widget>[
+                            Icon(Icons.cleaning_services_outlined, size: 20),
+                            SizedBox(width: 12),
+                            Text('Clear chat'),
+                          ],
+                        ),
+                      ),
+                      PopupMenuItem<String>(
+                        value: 'delete',
+                        child: Row(
+                          children: <Widget>[
+                            Icon(
+                              Icons.delete_outline_rounded,
+                              size: 20,
+                              color: theme.colorScheme.error,
+                            ),
+                            const SizedBox(width: 12),
+                            Text(
+                              'Delete chat',
+                              style: TextStyle(color: theme.colorScheme.error),
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
-                  ),
-                ),
-                if (!isGroup && otherId != null) ...<PopupMenuEntry<String>>[
-                  PopupMenuItem<String>(
-                    value: 'block_toggle',
-                    child: Row(
-                      children: <Widget>[
-                        Icon(
-                          isPeerBlocked
-                              ? Icons.lock_open_outlined
-                              : Icons.block_outlined,
-                          size: 20,
-                        ),
-                        const SizedBox(width: 12),
-                        Text(isPeerBlocked ? 'Unblock user' : 'Block user'),
-                      ],
-                    ),
-                  ),
-                  PopupMenuItem<String>(
-                    value: 'report',
-                    child: Row(
-                      children: <Widget>[
-                        Icon(
-                          Icons.flag_outlined,
-                          size: 20,
-                          color: theme.colorScheme.error,
-                        ),
-                        const SizedBox(width: 12),
-                        Text(
-                          'Report user',
-                          style: TextStyle(color: theme.colorScheme.error),
-                        ),
-                      ],
-                    ),
                   ),
                 ],
-                const PopupMenuItem<String>(
-                  value: 'clear',
-                  child: Row(
-                    children: <Widget>[
-                      Icon(Icons.cleaning_services_outlined, size: 20),
-                      SizedBox(width: 12),
-                      Text('Clear chat'),
-                    ],
-                  ),
-                ),
-                PopupMenuItem<String>(
-                  value: 'delete',
-                  child: Row(
-                    children: <Widget>[
-                      Icon(
-                        Icons.delete_outline_rounded,
-                        size: 20,
-                        color: theme.colorScheme.error,
-                      ),
-                      const SizedBox(width: 12),
-                      Text(
-                        'Delete chat',
-                        style: TextStyle(color: theme.colorScheme.error),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ],
         ),
         body: ChatWallpaperBackground(
           wallpaper: wallpaper,
@@ -1407,7 +1413,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
               Expanded(
                 child: messagesAsync.when(
                   loading: () =>
-                  const Center(child: CircularProgressIndicator()),
+                      const Center(child: CircularProgressIndicator()),
                   error: (error, stackTrace) => Center(
                     child: Text(
                       'Couldn\'t load messages.',
@@ -1421,20 +1427,20 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                         .where((m) => !m.isDeletedFor(currentUserId))
                         .where(
                           (m) =>
-                      clearedAt == null || m.sentAt.isAfter(clearedAt),
-                    )
+                              clearedAt == null || m.sentAt.isAfter(clearedAt),
+                        )
                         .toList();
 
                     final List<Message> displayedMessages = _searchQuery.isEmpty
                         ? visibleMessages
                         : visibleMessages
-                        .where(
-                          (m) =>
-                      !m.deletedForEveryone &&
-                          !m.isCall &&
-                          m.text.toLowerCase().contains(_searchQuery),
-                    )
-                        .toList();
+                              .where(
+                                (m) =>
+                                    !m.deletedForEveryone &&
+                                    !m.isCall &&
+                                    m.text.toLowerCase().contains(_searchQuery),
+                              )
+                              .toList();
 
                     final bool showTyping =
                         isOtherTyping && _searchQuery.isEmpty && !isPeerBlocked;
@@ -1488,14 +1494,14 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                               msgIndex == reversedMessages.length - 1;
                           final bool showDateSeparator =
                               isOldestInList ||
-                                  !ChatDateFormatter.isSameCalendarDay(
-                                    message.sentAt,
-                                    reversedMessages[msgIndex + 1].sentAt,
-                                  );
+                              !ChatDateFormatter.isSameCalendarDay(
+                                message.sentAt,
+                                reversedMessages[msgIndex + 1].sentAt,
+                              );
 
                           final Widget bubble = _SwipeableMessageTile(
                             canReply:
-                            !isPeerBlocked &&
+                                !isPeerBlocked &&
                                 !message.deletedForEveryone &&
                                 !message.isCall,
                             onSwipeReply: () => _startReply(message),
@@ -1547,7 +1553,7 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                           );
 
                           final Widget messageWidget =
-                          (style.announceIncomingMessages && !isMine)
+                              (style.announceIncomingMessages && !isMine)
                               ? Semantics(liveRegion: true, child: bubble)
                               : bubble;
 
@@ -1597,130 +1603,130 @@ class _ConversationPageState extends ConsumerState<ConversationPage> {
                   padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
                   child: isPeerBlocked
                       ? _BlockedUserBanner(
-                    onUnblock: () => _toggleBlockUser(
-                      currentUserId: currentUserId,
-                      targetUserId: otherId,
-                      currentlyBlocked: true,
-                    ),
-                  )
-                      : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      if (_replyingTo != null)
-                        _ReplyComposerBanner(
-                          senderLabel: _senderLabelFor(
-                            _replyingTo!.senderId,
-                            currentUserId,
-                          ),
-                          quotedText: _replyingTo!.previewLabel,
-                          onCancel: () =>
-                              setState(() => _replyingTo = null),
-                        ),
-                      if (_isRecordingVoice)
-                        ActiveVoiceRecordingBar(
-                          elapsed: _recordingElapsed,
-                          amplitude: _recordingAmplitude,
-                          liveTranscript: _liveVoiceTranscript,
-                          onCancel: _cancelVoiceRecording,
-                          onStopAndReview: _stopAndReviewVoiceRecording,
-                        )
-                      else if (_pendingVoiceNote != null)
-                        VoiceNoteReviewBar(
-                          note: _pendingVoiceNote!,
-                          isSending: _isUploadingMedia,
-                          onDiscard: () =>
-                              setState(() => _pendingVoiceNote = null),
-                          onSend: (caption) => _sendVoiceNote(
+                          onUnblock: () => _toggleBlockUser(
                             currentUserId: currentUserId,
-                            note: _pendingVoiceNote!,
-                            caption: caption,
+                            targetUserId: otherId,
+                            currentlyBlocked: true,
                           ),
                         )
-                      else
-                        Row(
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
-                            Semantics(
-                              button: true,
-                              label: 'Attach photo',
-                              enabled: !_isUploadingMedia,
-                              child: IconButton(
-                                onPressed: _isUploadingMedia
-                                    ? null
-                                    : () => _showAttachmentPicker(
+                            if (_replyingTo != null)
+                              _ReplyComposerBanner(
+                                senderLabel: _senderLabelFor(
+                                  _replyingTo!.senderId,
                                   currentUserId,
                                 ),
-                                icon: const Icon(
-                                  Icons.add_photo_alternate_outlined,
+                                quotedText: _replyingTo!.previewLabel,
+                                onCancel: () =>
+                                    setState(() => _replyingTo = null),
+                              ),
+                            if (_isRecordingVoice)
+                              ActiveVoiceRecordingBar(
+                                elapsed: _recordingElapsed,
+                                amplitude: _recordingAmplitude,
+                                liveTranscript: _liveVoiceTranscript,
+                                onCancel: _cancelVoiceRecording,
+                                onStopAndReview: _stopAndReviewVoiceRecording,
+                              )
+                            else if (_pendingVoiceNote != null)
+                              VoiceNoteReviewBar(
+                                note: _pendingVoiceNote!,
+                                isSending: _isUploadingMedia,
+                                onDiscard: () =>
+                                    setState(() => _pendingVoiceNote = null),
+                                onSend: (caption) => _sendVoiceNote(
+                                  currentUserId: currentUserId,
+                                  note: _pendingVoiceNote!,
+                                  caption: caption,
                                 ),
-                                tooltip: 'Attach photo',
-                              ),
-                            ),
-                            Expanded(
-                              child: TextField(
-                                controller: _textController,
-                                focusNode: _inputFocusNode,
-                                minLines: 1,
-                                maxLines: 4,
-                                textCapitalization:
-                                TextCapitalization.sentences,
-                                decoration: InputDecoration(
-                                  hintText: 'Message',
-                                  filled: true,
-                                  fillColor: theme.colorScheme.surface
-                                      .withValues(alpha: 0.94),
-                                  suffixIcon: _hasComposerText
-                                      ? null
-                                      : IconButton(
-                                    onPressed: _isUploadingMedia
-                                        ? null
-                                        : _startVoiceRecording,
-                                    icon: const Icon(
-                                      Icons.mic_none_rounded,
-                                    ),
-                                    tooltip: 'Record voice message',
-                                  ),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(
-                                      24,
-                                    ),
-                                    borderSide: BorderSide(
-                                      color: theme
-                                          .colorScheme
-                                          .outlineVariant
-                                          .withValues(alpha: 0.35),
+                              )
+                            else
+                              Row(
+                                children: <Widget>[
+                                  Semantics(
+                                    button: true,
+                                    label: 'Attach photo',
+                                    enabled: !_isUploadingMedia,
+                                    child: IconButton(
+                                      onPressed: _isUploadingMedia
+                                          ? null
+                                          : () => _showAttachmentPicker(
+                                              currentUserId,
+                                            ),
+                                      icon: const Icon(
+                                        Icons.add_photo_alternate_outlined,
+                                      ),
+                                      tooltip: 'Attach photo',
                                     ),
                                   ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(
-                                      24,
-                                    ),
-                                    borderSide: BorderSide(
-                                      color: theme
-                                          .colorScheme
-                                          .outlineVariant
-                                          .withValues(alpha: 0.35),
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _textController,
+                                      focusNode: _inputFocusNode,
+                                      minLines: 1,
+                                      maxLines: 4,
+                                      textCapitalization:
+                                          TextCapitalization.sentences,
+                                      decoration: InputDecoration(
+                                        hintText: 'Message',
+                                        filled: true,
+                                        fillColor: theme.colorScheme.surface
+                                            .withValues(alpha: 0.94),
+                                        suffixIcon: _hasComposerText
+                                            ? null
+                                            : IconButton(
+                                                onPressed: _isUploadingMedia
+                                                    ? null
+                                                    : _startVoiceRecording,
+                                                icon: const Icon(
+                                                  Icons.mic_none_rounded,
+                                                ),
+                                                tooltip: 'Record voice message',
+                                              ),
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            24,
+                                          ),
+                                          borderSide: BorderSide(
+                                            color: theme
+                                                .colorScheme
+                                                .outlineVariant
+                                                .withValues(alpha: 0.35),
+                                          ),
+                                        ),
+                                        enabledBorder: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            24,
+                                          ),
+                                          borderSide: BorderSide(
+                                            color: theme
+                                                .colorScheme
+                                                .outlineVariant
+                                                .withValues(alpha: 0.35),
+                                          ),
+                                        ),
+                                      ),
+                                      onSubmitted: (_) => _send(currentUserId),
                                     ),
                                   ),
-                                ),
-                                onSubmitted: (_) => _send(currentUserId),
+                                  const SizedBox(width: 8),
+                                  Semantics(
+                                    button: true,
+                                    label: 'Send message',
+                                    enabled: !_isSending,
+                                    child: IconButton.filled(
+                                      onPressed: _isSending
+                                          ? null
+                                          : () => _send(currentUserId),
+                                      icon: const Icon(Icons.send),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                            Semantics(
-                              button: true,
-                              label: 'Send message',
-                              enabled: !_isSending,
-                              child: IconButton.filled(
-                                onPressed: _isSending
-                                    ? null
-                                    : () => _send(currentUserId),
-                                icon: const Icon(Icons.send),
-                              ),
-                            ),
                           ],
                         ),
-                    ],
-                  ),
                 ),
               ),
             ],
@@ -1743,7 +1749,9 @@ class _BlockedUserBanner extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.96),
+        color: theme.colorScheme.surfaceContainerHighest.withValues(
+          alpha: 0.96,
+        ),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
@@ -1765,10 +1773,7 @@ class _BlockedUserBanner extends StatelessWidget {
               ),
             ),
           ),
-          TextButton(
-            onPressed: onUnblock,
-            child: const Text('Unblock'),
-          ),
+          TextButton(onPressed: onUnblock, child: const Text('Unblock')),
         ],
       ),
     );
@@ -2165,39 +2170,39 @@ class _MessageBubble extends StatelessWidget {
                         onCallBack: onCallBack,
                       )
                     else if (showAudio)
-                        VoiceMessagePlayer(
-                          audioUrl: message.audioUrl!,
-                          initialDuration: message.audioDuration,
-                          foregroundColor: textColor,
-                          accentColor: theme.colorScheme.primary,
-                          transcript: message.text,
-                          controller: voicePlaybackController,
-                        )
-                      else ...<Widget>[
-                          if (showImage)
-                            GestureDetector(
-                              onTap: () => showFullScreenChatImage(
-                                context: context,
-                                imageUrl: message.imageUrl!,
-                                senderLabel: senderLabel,
-                                timestampLabel: formattedTime,
-                                caption: message.text,
+                      VoiceMessagePlayer(
+                        audioUrl: message.audioUrl!,
+                        initialDuration: message.audioDuration,
+                        foregroundColor: textColor,
+                        accentColor: theme.colorScheme.primary,
+                        transcript: message.text,
+                        controller: voicePlaybackController,
+                      )
+                    else ...<Widget>[
+                      if (showImage)
+                        GestureDetector(
+                          onTap: () => showFullScreenChatImage(
+                            context: context,
+                            imageUrl: message.imageUrl!,
+                            senderLabel: senderLabel,
+                            timestampLabel: formattedTime,
+                            caption: message.text,
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                maxHeight: 260,
+                                minWidth: 180,
                               ),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(12),
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxHeight: 260,
-                                    minWidth: 180,
-                                  ),
-                                  child: Image.network(
-                                    message.imageUrl!,
-                                    fit: BoxFit.cover,
-                                    semanticLabel: message.text.trim().isNotEmpty
-                                        ? 'Shared photo: ${message.text}'
-                                        : 'Shared photo',
-                                    loadingBuilder:
-                                        (context, child, loadingProgress) {
+                              child: Image.network(
+                                message.imageUrl!,
+                                fit: BoxFit.cover,
+                                semanticLabel: message.text.trim().isNotEmpty
+                                    ? 'Shared photo: ${message.text}'
+                                    : 'Shared photo',
+                                loadingBuilder:
+                                    (context, child, loadingProgress) {
                                       if (loadingProgress == null) return child;
                                       return Container(
                                         height: 180,
@@ -2212,46 +2217,46 @@ class _MessageBubble extends StatelessWidget {
                                         ),
                                       );
                                     },
-                                    errorBuilder: (context, error, stackTrace) =>
-                                        Container(
-                                          height: 140,
-                                          width: 220,
-                                          color: Colors.black.withValues(
-                                            alpha: 0.12,
-                                          ),
-                                          child: const Center(
-                                            child: Icon(
-                                              Icons.broken_image_outlined,
-                                              size: 32,
-                                            ),
-                                          ),
+                                errorBuilder: (context, error, stackTrace) =>
+                                    Container(
+                                      height: 140,
+                                      width: 220,
+                                      color: Colors.black.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                      child: const Center(
+                                        child: Icon(
+                                          Icons.broken_image_outlined,
+                                          size: 32,
                                         ),
-                                  ),
-                                ),
+                                      ),
+                                    ),
                               ),
                             ),
-                          if (message.text.trim().isNotEmpty)
-                            Padding(
-                              padding: EdgeInsets.only(
-                                top: showImage ? 6 : 0,
-                                left: showImage ? 4 : 0,
-                                right: showImage ? 4 : 0,
-                              ),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  message.text,
-                                  style: theme.textTheme.bodyLarge?.copyWith(
-                                    color: textColor,
-                                    fontSize:
+                          ),
+                        ),
+                      if (message.text.trim().isNotEmpty)
+                        Padding(
+                          padding: EdgeInsets.only(
+                            top: showImage ? 6 : 0,
+                            left: showImage ? 4 : 0,
+                            right: showImage ? 4 : 0,
+                          ),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              message.text,
+                              style: theme.textTheme.bodyLarge?.copyWith(
+                                color: textColor,
+                                fontSize:
                                     (theme.textTheme.bodyLarge?.fontSize ??
                                         17) *
-                                        style.fontScale,
-                                  ),
-                                ),
+                                    style.fontScale,
                               ),
                             ),
-                        ],
+                          ),
+                        ),
+                    ],
                     if (style.showTimestamps || isMine) ...<Widget>[
                       const SizedBox(height: 4),
                       Row(
@@ -2360,7 +2365,7 @@ class _CallHistoryContent extends StatelessWidget {
     final String status = message.callStatus ?? 'ended';
     final bool isMissedOrDeclined =
         status == 'declined' ||
-            (!isMine && (status == 'missed' || status == 'cancelled'));
+        (!isMine && (status == 'missed' || status == 'cancelled'));
 
     final String title = switch (status) {
       'missed' => isMine ? 'No answer' : 'Missed $kind',

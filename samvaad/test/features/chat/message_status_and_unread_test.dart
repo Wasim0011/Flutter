@@ -365,9 +365,9 @@ void main() {
                   const UserPrivacySettings(),
                 ),
               ),
-              blockedUserIdsProvider(
-                'u1',
-              ).overrideWith((ref) => Stream<Set<String>>.value(const <String>{})),
+              blockedUserIdsProvider('u1').overrideWith(
+                (ref) => Stream<Set<String>>.value(const <String>{}),
+              ),
             ],
             child: const MaterialApp(
               home: ConversationPage(conversationId: 'c1', title: 'Wasim'),

@@ -51,10 +51,10 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
       await ref
           .read(safetyServiceProvider)
           .updatePrivacySettings(
-        userId: userId,
-        showReadReceipts: showReadReceipts,
-        showOnlineStatus: showOnlineStatus,
-      );
+            userId: userId,
+            showReadReceipts: showReadReceipts,
+            showOnlineStatus: showOnlineStatus,
+          );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -242,7 +242,7 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
     );
     final bool isPhotoBusy =
         photoState is ProfilePhotoUploading ||
-            photoState is ProfilePhotoRemoving;
+        photoState is ProfilePhotoRemoving;
 
     final EditProfileState state = ref.watch(editProfileControllerProvider);
     final bool isSubmitting = state is EditProfileSubmitting;
@@ -252,9 +252,9 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
         : nameAsync.value;
 
     ref.listen<EditProfileState>(editProfileControllerProvider, (
-        previous,
-        next,
-        ) {
+      previous,
+      next,
+    ) {
       if (next is EditProfileSuccess && context.mounted) {
         context.pop();
       }
@@ -277,10 +277,10 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                     onTap: isPhotoBusy
                         ? null
                         : () => _showPhotoOptions(
-                      userId: userId,
-                      photoUrl: photoUrl,
-                      displayName: resolvedName,
-                    ),
+                            userId: userId,
+                            photoUrl: photoUrl,
+                            displayName: resolvedName,
+                          ),
                     child: Stack(
                       alignment: Alignment.center,
                       children: <Widget>[
@@ -307,8 +307,8 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                                 strokeWidth: 3,
                                 color: Colors.white,
                                 value:
-                                photoState is ProfilePhotoUploading &&
-                                    photoState.progress > 0.05
+                                    photoState is ProfilePhotoUploading &&
+                                        photoState.progress > 0.05
                                     ? photoState.progress
                                     : null,
                               ),
@@ -349,10 +349,10 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                   onPressed: isPhotoBusy
                       ? null
                       : () => _showPhotoOptions(
-                    userId: userId,
-                    photoUrl: photoUrl,
-                    displayName: resolvedName,
-                  ),
+                          userId: userId,
+                          photoUrl: photoUrl,
+                          displayName: resolvedName,
+                        ),
                   child: Text(
                     photoUrl != null && photoUrl.isNotEmpty
                         ? 'Change photo'
@@ -410,18 +410,18 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                 onPressed: isSubmitting
                     ? null
                     : () => ref
-                    .read(editProfileControllerProvider.notifier)
-                    .submit(
-                  userId: userId,
-                  displayName: _nameController.text,
-                  bio: _bioController.text,
-                ),
+                          .read(editProfileControllerProvider.notifier)
+                          .submit(
+                            userId: userId,
+                            displayName: _nameController.text,
+                            bio: _bioController.text,
+                          ),
                 child: isSubmitting
                     ? const SizedBox(
-                  height: 22,
-                  width: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2.5),
-                )
+                        height: 22,
+                        width: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.5),
+                      )
                     : const Text('Save'),
               ),
               const SizedBox(height: 32),
@@ -445,10 +445,8 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                 value: privacy.showReadReceipts,
                 onChanged: privacyAsync.isLoading
                     ? null
-                    : (val) => _updatePrivacy(
-                  userId: userId,
-                  showReadReceipts: val,
-                ),
+                    : (val) =>
+                          _updatePrivacy(userId: userId, showReadReceipts: val),
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -457,10 +455,8 @@ class _EditProfilePageState extends ConsumerState<EditProfilePage> {
                 value: privacy.showOnlineStatus,
                 onChanged: privacyAsync.isLoading
                     ? null
-                    : (val) => _updatePrivacy(
-                  userId: userId,
-                  showOnlineStatus: val,
-                ),
+                    : (val) =>
+                          _updatePrivacy(userId: userId, showOnlineStatus: val),
               ),
               const SizedBox(height: 24),
               const Divider(),
