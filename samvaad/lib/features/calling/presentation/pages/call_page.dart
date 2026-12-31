@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:livekit_client/livekit_client.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../../auth/domain/entities/app_user.dart';
-import '../../../auth/presentation/controllers/onboarding_controller.dart';
 import '../../../auth/presentation/providers/auth_providers.dart';
 import '../../../translation/presentation/providers/translation_providers.dart';
 import '../../data/services/call_tone_player.dart';
@@ -27,14 +27,24 @@ class CallPage extends ConsumerStatefulWidget {
 
 class _CallPageState extends ConsumerState<CallPage> {
   static const Duration _ringTimeout = Duration(seconds: 35);
+  static const Duration _leaveTimeout = Duration(seconds: 4);
+
+  /// Flip to `true` once `signInterpretationRepositoryProvider` points to a
+  /// free on-device model (or a funded Gemini billing account).
+  static const bool _autoStartSignCapture = false;
 
   final CallTonePlayer _tonePlayer = CallTonePlayer();
 
   bool _micOn = true;
   late bool _cameraOn;
   late bool _speakerOn;
+  bool _captionMicMode = false;
+  bool _captionMicTransitioning = false;
+  bool _micBeforeCaptionMode = true;
+
   bool _joinTriggered = false;
   bool _captionsSetupDone = false;
+  bool _captionsManuallyToggled = false;
   bool _signCaptureAllowed = false;
   bool _isSwitchingCamera = false;
   bool _closing = false;
@@ -42,6 +52,8 @@ class _CallPageState extends ConsumerState<CallPage> {
   String? _captionLocaleId;
   double _captionFontSize = 18;
   bool _captionHighContrast = false;
+  String? _speechStatus;
+  String? _signStatus;
 
   Timer? _ringTimeoutTimer;
   Timer? _durationTimer;
@@ -59,6 +71,7 @@ class _CallPageState extends ConsumerState<CallPage> {
     super.initState();
     _cameraOn = widget.call.isVideo;
     _speakerOn = widget.call.isVideo;
+    _signCaptureAllowed = widget.call.isVideo && _autoStartSignCapture;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -68,6 +81,16 @@ class _CallPageState extends ConsumerState<CallPage> {
       _syncConnectedRoom();
       _syncCallLifecycle(widget.call, userId);
     });
+  }
+
+  void _setSpeechStatus(String? status) {
+    if (!mounted || _closing || _speechStatus == status) return;
+    setState(() => _speechStatus = status);
+  }
+
+  void _setSignStatus(String? status) {
+    if (!mounted || _closing || _signStatus == status) return;
+    setState(() => _signStatus = status);
   }
 
   void _maybeStartJoin(String? userId) {
@@ -138,13 +161,24 @@ class _CallPageState extends ConsumerState<CallPage> {
     _ringTimeoutTimer?.cancel();
     _durationTimer?.cancel();
     unawaited(_tonePlayer.stop());
-    await _captionService?.stop();
-    _signCaptureService?.stop();
+    _signCaptureService?.stop(clearStatus: true);
+    try {
+      await _captionService
+          ?.stop(notifyStatus: false)
+          .timeout(const Duration(seconds: 2));
+    } catch (e) {
+      debugPrint('CallPage caption stop timeout/error: $e');
+    }
     ref.read(captionFeedProvider.notifier).clear();
 
-    await ref
-        .read(callSessionControllerProvider.notifier)
-        .leave(widget.call.id, endedBy: userId);
+    try {
+      await ref
+          .read(callSessionControllerProvider.notifier)
+          .leave(widget.call.id, endedBy: userId)
+          .timeout(_leaveTimeout);
+    } catch (e) {
+      debugPrint('CallPage leave timeout/error: $e');
+    }
 
     if (!mounted) return;
     if (snackMessage != null) {
@@ -169,12 +203,7 @@ class _CallPageState extends ConsumerState<CallPage> {
     final String? userId = ref.read(authStateChangesProvider).value?.id;
     if (userId == null || _captionsSetupDone) return;
 
-    final AsyncValue<CommunicationPreference?> prefAsync = ref.read(
-      communicationPreferenceProvider(userId),
-    );
-    if (prefAsync.isLoading) return;
-
-    _setupCaptions(state.room, userId, prefAsync.value);
+    _setupCaptions(state.room, userId);
   }
 
   void _attachRoom(Room room) {
@@ -215,10 +244,14 @@ class _CallPageState extends ConsumerState<CallPage> {
       if (senderId is! String || text is! String || isFinal is! bool) return;
       if (text.trim().isEmpty) return;
 
-      final CaptionSource source =
-          decoded['source'] == CaptionSource.signLanguageGuess.name
-          ? CaptionSource.signLanguageGuess
-          : CaptionSource.speech;
+      final Object? rawSource = decoded['source'];
+      final CaptionSource source = switch (rawSource) {
+        final String name when name == CaptionSource.signLanguageGuess.name =>
+          CaptionSource.signLanguageGuess,
+        final String name when name == CaptionSource.typed.name =>
+          CaptionSource.typed,
+        _ => CaptionSource.speech,
+      };
 
       ref
           .read(captionFeedProvider.notifier)
@@ -230,8 +263,8 @@ class _CallPageState extends ConsumerState<CallPage> {
               source: source,
             ),
           );
-    } catch (_) {
-      // Ignore malformed data packets.
+    } catch (e) {
+      debugPrint('CallPage DataReceived parse error: $e');
     }
   }
 
@@ -243,6 +276,7 @@ class _CallPageState extends ConsumerState<CallPage> {
       onInterpretation: (line) =>
           ref.read(captionFeedProvider.notifier).update(line),
       captureFrame: () => _captureLocalVideoFrame(room),
+      onStatusChanged: _setSignStatus,
     );
   }
 
@@ -254,12 +288,23 @@ class _CallPageState extends ConsumerState<CallPage> {
           .where((pub) => !pub.muted && pub.track is LocalVideoTrack)
           .map((pub) => pub.track!)
           .firstOrNull;
-      if (track == null) return null;
+      if (track == null) {
+        debugPrint('SignFrameCapture: no active local video track');
+        _setSignStatus('Sign: no active camera track');
+        return null;
+      }
 
       final ByteBuffer buffer = await track.mediaStreamTrack.captureFrame();
       final Uint8List bytes = buffer.asUint8List();
-      return bytes.isEmpty ? null : bytes;
-    } catch (_) {
+      if (bytes.isEmpty) {
+        debugPrint('SignFrameCapture: captureFrame returned empty bytes');
+        _setSignStatus('Sign: camera returned empty frame');
+        return null;
+      }
+      return bytes;
+    } catch (e) {
+      debugPrint('SignFrameCapture: captureFrame failed: $e');
+      _setSignStatus('Sign capture error: $e');
       return null;
     }
   }
@@ -272,19 +317,13 @@ class _CallPageState extends ConsumerState<CallPage> {
     }
   }
 
-  void _setupCaptions(
-    Room room,
-    String userId,
-    CommunicationPreference? preference,
-  ) {
+  void _setupCaptions(Room room, String userId) {
     if (_captionsSetupDone) return;
     _captionsSetupDone = true;
 
-    _signCaptureAllowed = preference == CommunicationPreference.signLanguage;
-    final bool defaultOn =
-        preference == CommunicationPreference.captionsFirst ||
-        preference == CommunicationPreference.signLanguage;
-
+    final bool defaultOn = _captionsManuallyToggled
+        ? ref.read(captionsEnabledProvider)
+        : true;
     ref.read(captionsEnabledProvider.notifier).set(defaultOn);
 
     _captionService = CaptionSpeechService(
@@ -293,25 +332,131 @@ class _CallPageState extends ConsumerState<CallPage> {
       localeId: _captionLocaleId,
       onLocalCaption: (line) =>
           ref.read(captionFeedProvider.notifier).update(line),
+      onStatusChanged: _setSpeechStatus,
     );
     _setupSignCapture(room, userId);
 
     if (defaultOn) {
-      if (_micOn) {
-        unawaited(_captionService?.start());
-      }
+      _setSpeechStatus(
+        'Tap Caption Mic to speak live captions, or Type to send text.',
+      );
       _syncSignCapture(captionsEnabled: true);
     }
   }
 
+  /// Hands Android's mic exclusively to `speech_to_text` by pausing LiveKit's
+  /// audio track, avoiding the VoIP mic lock & repeated chime loop.
+  Future<void> _setCaptionMicMode(bool enabled) async {
+    if (_captionMicTransitioning || _closing) return;
+    if (_captionMicMode == enabled) return;
+
+    _captionMicTransitioning = true;
+    try {
+      if (enabled) {
+        _captionsManuallyToggled = true;
+        ref.read(captionsEnabledProvider.notifier).set(true);
+        _micBeforeCaptionMode = _micOn;
+        setState(() {
+          _captionMicMode = true;
+          _micOn = false;
+        });
+        _setSpeechStatus('Freeing mic for live captions…');
+        await ref
+            .read(callSessionControllerProvider.notifier)
+            .toggleMicrophone(false);
+
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        if (!mounted || !_captionMicMode || _closing) return;
+        await _captionService?.start();
+      } else {
+        setState(() => _captionMicMode = false);
+        await _captionService?.stop(notifyStatus: false);
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        if (!mounted || _closing) return;
+
+        final bool restoreMic = _micBeforeCaptionMode;
+        setState(() => _micOn = restoreMic);
+        if (restoreMic) {
+          await ref
+              .read(callSessionControllerProvider.notifier)
+              .toggleMicrophone(true);
+        }
+        _setSpeechStatus(
+          'Tap Caption Mic to speak live captions, or Type to send text.',
+        );
+      }
+    } finally {
+      _captionMicTransitioning = false;
+    }
+  }
+
+  void _sendTypedCaption(String text) {
+    final String trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+
+    final String? userId = ref.read(authStateChangesProvider).value?.id;
+    final CallSessionState state = ref.read(callSessionControllerProvider);
+    if (userId == null) return;
+
+    _captionsManuallyToggled = true;
+    ref.read(captionsEnabledProvider.notifier).set(true);
+
+    final CaptionLine line = CaptionLine(
+      participantId: userId,
+      text: trimmed,
+      isFinal: true,
+      source: CaptionSource.typed,
+    );
+    ref.read(captionFeedProvider.notifier).update(line);
+    if (state is CallSessionConnected) {
+      broadcastCaptionLine(state.room, line);
+    }
+  }
+
+  void _showTypeCaptionSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.grey.shade900,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => _CaptionComposerSheet(onSend: _sendTypedCaption),
+    );
+  }
+
   void _toggleCaptions(bool enabled) {
+    _captionsManuallyToggled = true;
     ref.read(captionsEnabledProvider.notifier).set(enabled);
     if (enabled) {
-      if (_micOn) unawaited(_captionService?.start());
+      if (_captionMicMode) {
+        unawaited(_captionService?.start());
+      } else {
+        _setSpeechStatus(
+          'Tap Caption Mic to speak live captions, or Type to send text.',
+        );
+      }
     } else {
-      unawaited(_captionService?.stop());
+      if (_captionMicMode) {
+        unawaited(_setCaptionMicMode(false));
+      } else {
+        unawaited(_captionService?.stop(notifyStatus: false));
+      }
+      _setSpeechStatus(null);
+      _setSignStatus(null);
+      _signCaptureService?.stop(clearStatus: true);
+      return;
     }
     _syncSignCapture(captionsEnabled: enabled);
+  }
+
+  void _scanSignNow() {
+    if (!_cameraOn) return;
+    if (!ref.read(captionsEnabledProvider)) {
+      _captionsManuallyToggled = true;
+      ref.read(captionsEnabledProvider.notifier).set(true);
+    }
+    unawaited(_signCaptureService?.captureOnce());
   }
 
   void _showCaptionSettingsSheet() {
@@ -421,7 +566,7 @@ class _CallPageState extends ConsumerState<CallPage> {
                       ),
                       subtitle: Text(
                         _cameraOn
-                            ? 'Uses Gemini AI on periodic camera frames'
+                            ? 'Analyzes periodic camera frames'
                             : 'Turn on video to enable sign interpretation',
                         style: const TextStyle(
                           color: Colors.white60,
@@ -434,6 +579,7 @@ class _CallPageState extends ConsumerState<CallPage> {
                         setState(() => _signCaptureAllowed = val);
                         setSheetState(() {});
                         if (val && !ref.read(captionsEnabledProvider)) {
+                          _captionsManuallyToggled = true;
                           ref.read(captionsEnabledProvider.notifier).set(true);
                         }
                         _syncSignCapture(
@@ -483,8 +629,8 @@ class _CallPageState extends ConsumerState<CallPage> {
     _ringTimeoutTimer?.cancel();
     _durationTimer?.cancel();
     unawaited(_tonePlayer.dispose());
-    unawaited(_captionService?.stop());
-    _signCaptureService?.stop();
+    unawaited(_captionService?.stop(notifyStatus: false));
+    _signCaptureService?.stop(clearStatus: true);
     unawaited(_roomListener?.dispose());
     _roomListener = null;
     _attachedRoom = null;
@@ -522,16 +668,6 @@ class _CallPageState extends ConsumerState<CallPage> {
         _syncCallLifecycle(updated, userId);
       }
     });
-
-    if (userId != null) {
-      ref.listen<AsyncValue<CommunicationPreference?>>(
-        communicationPreferenceProvider(userId),
-        (_, next) {
-          if (!next.isLoading) _syncConnectedRoom();
-        },
-      );
-      ref.watch(communicationPreferenceProvider(userId));
-    }
 
     final bool captionsEnabled = ref.watch(captionsEnabledProvider);
     final Map<String, CaptionLine> captions = ref.watch(captionFeedProvider);
@@ -611,6 +747,22 @@ class _CallPageState extends ConsumerState<CallPage> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (_cameraOn) ...[
+                        Semantics(
+                          button: true,
+                          label: 'Detect sign now',
+                          child: IconButton.filled(
+                            style: IconButton.styleFrom(
+                              backgroundColor: Colors.black54,
+                              foregroundColor: Colors.amber.shade200,
+                            ),
+                            icon: const Icon(Icons.back_hand_outlined),
+                            tooltip: 'Detect sign now',
+                            onPressed: _scanSignNow,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
                       Semantics(
                         button: true,
                         label: 'Caption settings',
@@ -647,9 +799,9 @@ class _CallPageState extends ConsumerState<CallPage> {
                   ),
                 ),
 
-              if (captionsEnabled && captions.isNotEmpty)
+              if (captionsEnabled && state is CallSessionConnected)
                 Positioned(
-                  bottom: 110,
+                  bottom: 148,
                   left: 16,
                   right: 16,
                   child: Semantics(
@@ -658,7 +810,41 @@ class _CallPageState extends ConsumerState<CallPage> {
                       captions: captions,
                       fontSize: _captionFontSize,
                       highContrast: _captionHighContrast,
+                      speechStatus: _speechStatus,
+                      signStatus: _signStatus,
+                      showSignStatus:
+                          _cameraOn &&
+                          (_signCaptureAllowed || _signStatus != null),
                     ),
+                  ),
+                ),
+
+              if (state is CallSessionConnected && !isOutgoingRinging)
+                Positioned(
+                  bottom: 96,
+                  left: 16,
+                  right: 16,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      _QuickActionPill(
+                        icon: _captionMicMode
+                            ? Icons.mic_off_rounded
+                            : Icons.record_voice_over_rounded,
+                        label: _captionMicMode
+                            ? 'Back to voice'
+                            : 'Caption Mic',
+                        active: _captionMicMode,
+                        onTap: () => _setCaptionMicMode(!_captionMicMode),
+                      ),
+                      const SizedBox(width: 12),
+                      _QuickActionPill(
+                        icon: Icons.keyboard_rounded,
+                        label: 'Type caption',
+                        active: false,
+                        onTap: _showTypeCaptionSheet,
+                      ),
+                    ],
                   ),
                 ),
 
@@ -671,19 +857,17 @@ class _CallPageState extends ConsumerState<CallPage> {
                   speakerOn: _speakerOn,
                   cameraOn: _cameraOn,
                   captionsOn: captionsEnabled,
-                  onToggleMic: () {
+                  onToggleMic: () async {
+                    if (_captionMicMode) {
+                      _micBeforeCaptionMode = true;
+                      await _setCaptionMicMode(false);
+                      return;
+                    }
                     final bool nextMicOn = !_micOn;
                     setState(() => _micOn = nextMicOn);
-                    ref
+                    await ref
                         .read(callSessionControllerProvider.notifier)
                         .toggleMicrophone(nextMicOn);
-                    if (ref.read(captionsEnabledProvider)) {
-                      if (nextMicOn) {
-                        unawaited(_captionService?.start());
-                      } else {
-                        unawaited(_captionService?.stop());
-                      }
-                    }
                   },
                   onToggleSpeaker: () {
                     final bool nextSpeaker = !_speakerOn;
@@ -709,6 +893,126 @@ class _CallPageState extends ConsumerState<CallPage> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _QuickActionPill extends StatelessWidget {
+  const _QuickActionPill({
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color bg = active
+        ? const Color(0xFF4FD1C5)
+        : Colors.grey.shade900.withValues(alpha: 0.9);
+    final Color fg = active ? const Color(0xFF10151A) : Colors.white;
+
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 18, color: fg),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  color: fg,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CaptionComposerSheet extends StatefulWidget {
+  const _CaptionComposerSheet({required this.onSend});
+
+  final void Function(String text) onSend;
+
+  @override
+  State<_CaptionComposerSheet> createState() => _CaptionComposerSheetState();
+}
+
+class _CaptionComposerSheetState extends State<_CaptionComposerSheet> {
+  final TextEditingController _controller = TextEditingController();
+
+  void _submit() {
+    final String text = _controller.text.trim();
+    if (text.isEmpty) return;
+    widget.onSend(text);
+    _controller.clear();
+    Navigator.of(context).pop();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        16 + MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _controller,
+              autofocus: true,
+              textInputAction: TextInputAction.send,
+              onSubmitted: (_) => _submit(),
+              style: const TextStyle(color: Colors.white),
+              decoration: InputDecoration(
+                hintText: 'Type message to show as live caption…',
+                hintStyle: const TextStyle(color: Colors.white54),
+                filled: true,
+                fillColor: Colors.grey.shade800,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          IconButton.filled(
+            style: IconButton.styleFrom(
+              backgroundColor: const Color(0xFF4FD1C5),
+              foregroundColor: const Color(0xFF10151A),
+            ),
+            icon: const Icon(Icons.send_rounded),
+            onPressed: _submit,
+          ),
+        ],
       ),
     );
   }
@@ -776,6 +1080,36 @@ class _ParticipantGrid extends StatelessWidget {
   final Room room;
   final String? peerName;
 
+  Widget _buildTile(Participant participant, {bool labelAtTop = false}) {
+    final bool isLocal = participant == room.localParticipant;
+    if (isLocal) {
+      return _ParticipantTile(
+        key: ValueKey(participant.identity),
+        participant: participant,
+        label: 'You',
+        labelAtTop: labelAtTop,
+      );
+    }
+    return Consumer(
+      key: ValueKey(participant.identity),
+      builder: (context, ref, _) {
+        final String? resolvedName = ref
+            .watch(callPeerProfileProvider(participant.identity))
+            .value
+            ?.displayName;
+        final String label =
+            (resolvedName != null && resolvedName.trim().isNotEmpty)
+            ? resolvedName.trim()
+            : (peerName ?? 'Participant');
+        return _ParticipantTile(
+          participant: participant,
+          label: label,
+          labelAtTop: labelAtTop,
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final List<Participant> participants = [
@@ -783,39 +1117,36 @@ class _ParticipantGrid extends StatelessWidget {
       ...room.remoteParticipants.values,
     ].whereType<Participant>().toList();
 
-    final int columns = participants.length <= 1 ? 1 : 2;
+    if (participants.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    if (participants.length == 1) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 140),
+        child: _buildTile(participants.first, labelAtTop: true),
+      );
+    }
+
+    if (participants.length == 2) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 140),
+        child: Column(
+          children: [
+            Expanded(child: _buildTile(participants[1])),
+            Expanded(child: _buildTile(participants[0], labelAtTop: true)),
+          ],
+        ),
+      );
+    }
 
     return GridView.builder(
-      padding: const EdgeInsets.only(bottom: 120),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: columns,
+      padding: const EdgeInsets.only(bottom: 140),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
       ),
       itemCount: participants.length,
-      itemBuilder: (context, index) {
-        final Participant participant = participants[index];
-        final bool isLocal = participant == room.localParticipant;
-        if (isLocal) {
-          return _ParticipantTile(
-            key: ValueKey(participant.identity),
-            participant: participant,
-            label: 'You',
-          );
-        }
-        return Consumer(
-          key: ValueKey(participant.identity),
-          builder: (context, ref, _) {
-            final String? resolvedName = ref
-                .watch(callPeerProfileProvider(participant.identity))
-                .value
-                ?.displayName;
-            final String label =
-                (resolvedName != null && resolvedName.trim().isNotEmpty)
-                ? resolvedName.trim()
-                : (peerName ?? 'Participant');
-            return _ParticipantTile(participant: participant, label: label);
-          },
-        );
-      },
+      itemBuilder: (context, index) => _buildTile(participants[index]),
     );
   }
 }
@@ -824,11 +1155,13 @@ class _ParticipantTile extends StatelessWidget {
   const _ParticipantTile({
     required this.participant,
     required this.label,
+    this.labelAtTop = false,
     super.key,
   });
 
   final Participant participant;
   final String label;
+  final bool labelAtTop;
 
   @override
   Widget build(BuildContext context) {
@@ -852,7 +1185,8 @@ class _ParticipantTile extends StatelessWidget {
             ),
           Positioned(
             left: 8,
-            bottom: 8,
+            top: labelAtTop ? 8 : null,
+            bottom: labelAtTop ? null : 8,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               decoration: BoxDecoration(
@@ -893,68 +1227,140 @@ class _CaptionsOverlay extends StatelessWidget {
     required this.captions,
     required this.fontSize,
     required this.highContrast,
+    this.speechStatus,
+    this.signStatus,
+    this.showSignStatus = false,
   });
 
   final Map<String, CaptionLine> captions;
   final double fontSize;
   final bool highContrast;
+  final String? speechStatus;
+  final String? signStatus;
+  final bool showSignStatus;
 
   @override
   Widget build(BuildContext context) {
     final List<CaptionLine> lines = captions.values.toList();
+    final bool isSpeechError =
+        speechStatus != null &&
+        (speechStatus!.startsWith('Speech error') ||
+            speechStatus!.startsWith('Speech recognition') ||
+            speechStatus!.startsWith('Speech permission') ||
+            speechStatus!.startsWith('Speech engine timed out'));
+    final bool isSpeechPaused =
+        speechStatus != null && speechStatus!.contains('paused');
+    final String? visibleSpeechStatus =
+        (lines.isEmpty || isSpeechError || isSpeechPaused)
+        ? (speechStatus ?? 'Captions ready')
+        : null;
+    final bool showSignLine =
+        showSignStatus && signStatus != null && signStatus!.isNotEmpty;
+    final bool isSignWarning =
+        showSignLine &&
+        (signStatus!.toLowerCase().contains('error') ||
+            signStatus!.toLowerCase().contains('unavailable') ||
+            signStatus!.toLowerCase().contains('paused'));
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
         color: highContrast
             ? Colors.black
-            : Colors.black.withValues(alpha: 0.72),
+            : Colors.black.withValues(alpha: 0.78),
         borderRadius: BorderRadius.circular(12),
         border: highContrast
             ? Border.all(color: const Color(0xFFFFEE58), width: 2)
-            : null,
+            : Border.all(color: Colors.white24),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: lines.map((line) {
-          final bool isSign = line.source == CaptionSource.signLanguageGuess;
-          final Color textColor = highContrast
-              ? (isSign ? Colors.white : const Color(0xFFFFEE58))
-              : (isSign ? Colors.amber.shade200 : Colors.white);
+        children: [
+          ...lines.map((line) {
+            final bool isSign = line.source == CaptionSource.signLanguageGuess;
+            final bool isTyped = line.source == CaptionSource.typed;
+            final Color textColor = highContrast
+                ? (isSign ? Colors.white : const Color(0xFFFFEE58))
+                : (isSign
+                      ? Colors.amber.shade200
+                      : (isTyped ? const Color(0xFF9DECF9) : Colors.white));
 
-          return Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (isSign)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: Icon(
-                      Icons.back_hand_outlined,
-                      size: 16,
-                      color: highContrast
-                          ? const Color(0xFFFFEE58)
-                          : Colors.amber,
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (isSign)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: Icon(
+                        Icons.back_hand_outlined,
+                        size: 16,
+                        color: highContrast
+                            ? const Color(0xFFFFEE58)
+                            : Colors.amber,
+                      ),
+                    )
+                  else if (isTyped)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: Icon(
+                        Icons.keyboard_rounded,
+                        size: 16,
+                        color: highContrast
+                            ? const Color(0xFFFFEE58)
+                            : const Color(0xFF4FD1C5),
+                      ),
+                    ),
+                  Flexible(
+                    child: Text(
+                      line.text,
+                      style: TextStyle(
+                        color: textColor,
+                        fontSize: fontSize,
+                        fontWeight: highContrast
+                            ? FontWeight.w700
+                            : FontWeight.w400,
+                        fontStyle: isSign ? FontStyle.italic : FontStyle.normal,
+                      ),
                     ),
                   ),
-                Flexible(
-                  child: Text(
-                    line.text,
-                    style: TextStyle(
-                      color: textColor,
-                      fontSize: fontSize,
-                      fontWeight: highContrast
-                          ? FontWeight.w700
-                          : FontWeight.w400,
-                      fontStyle: isSign ? FontStyle.italic : FontStyle.normal,
-                    ),
-                  ),
+                ],
+              ),
+            );
+          }),
+          if (visibleSpeechStatus != null)
+            Padding(
+              padding: EdgeInsets.only(top: lines.isEmpty ? 0 : 4),
+              child: Text(
+                visibleSpeechStatus,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: isSpeechError
+                      ? Colors.redAccent
+                      : (isSpeechPaused ? Colors.orangeAccent : Colors.white70),
+                  fontSize: 13,
                 ),
-              ],
+              ),
             ),
-          );
-        }).toList(),
+          if (showSignLine)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                signStatus!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: isSignWarning
+                      ? Colors.orangeAccent
+                      : Colors.amber.shade200,
+                  fontSize: 12,
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -1006,6 +1412,8 @@ class _CallControls extends StatelessWidget {
         _ControlButton(
           icon: captionsOn ? Icons.closed_caption : Icons.closed_caption_off,
           label: captionsOn ? 'Hide captions' : 'Show captions',
+          backgroundColor: captionsOn ? const Color(0xFF4FD1C5) : null,
+          iconColor: captionsOn ? const Color(0xFF10151A) : Colors.white,
           onPressed: onToggleCaptions,
         ),
         _ControlButton(
@@ -1025,12 +1433,14 @@ class _ControlButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.backgroundColor,
+    this.iconColor = Colors.white,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onPressed;
   final Color? backgroundColor;
+  final Color iconColor;
 
   @override
   Widget build(BuildContext context) {
@@ -1041,7 +1451,7 @@ class _ControlButton extends StatelessWidget {
         heroTag: label,
         backgroundColor: backgroundColor ?? Colors.white24,
         onPressed: onPressed,
-        child: Icon(icon, color: Colors.white),
+        child: Icon(icon, color: iconColor),
       ),
     );
   }
