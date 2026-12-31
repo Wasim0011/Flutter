@@ -12,6 +12,10 @@
 
 ---
 
+## Inspiration
+
+Samvaad was inspired by a real-life interaction at Bengaluru Airport, where a boarding counter staff member who couldn't speak communicated with me through written text on a phone. That experience made me realise how technology could help bridge communication barriers and make everyday interactions more accessible.
+
 ## Problem Statement
 
 Mainstream video calling and messaging apps still treat accessibility as an afterthought. Users with hearing or speech impairments often face barriers during live calls—missing spoken context, struggling with small or low-contrast captions, or lacking a frictionless way to respond in real time via gestures or text.
@@ -185,4 +189,4 @@ Mainstream video calling and messaging apps still treat accessibility as an afte
 
 ## Author
 
-Built by **Md Wasim** — accessible-first Flutter engineering portfolio project inspired by [Connexus](https://github.com/RAry-n/connexus-hackfest24).
+Built by **Md Wasim** — an accessible-first Flutter engineering portfolio project.
