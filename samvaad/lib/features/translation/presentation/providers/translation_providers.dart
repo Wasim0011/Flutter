@@ -1,11 +1,16 @@
+import 'dart:async';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-
-import '../../data/repositories/gemini_sign_interpretation_repository.dart';
+import '../../data/repositories/mediapipe_sign_interpretation_repository.dart';
 import '../../domain/repositories/sign_interpretation_repository.dart';
 
 part 'translation_providers.g.dart';
 
-@riverpod
+@Riverpod(keepAlive: true)
 SignInterpretationRepository signInterpretationRepository(Ref ref) {
-  return GeminiSignInterpretationRepository();
+  final MediaPipeSignInterpretationRepository repository =
+      MediaPipeSignInterpretationRepository();
+  ref.onDispose(() {
+    unawaited(repository.dispose());
+  });
+  return repository;
 }

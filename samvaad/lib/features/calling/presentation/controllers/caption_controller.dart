@@ -6,6 +6,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import '../../../translation/domain/repositories/sign_interpretation_repository.dart';
+import '../../../translation/domain/entities/sign_interpretation.dart';
 
 part 'caption_controller.g.dart';
 
@@ -67,7 +68,7 @@ class SignFrameCaptureService {
 
   bool get isRunning => _isRunning;
 
-  void start({Duration interval = const Duration(seconds: 6)}) {
+  void start({Duration interval = const Duration(seconds: 2)}) {
     if (_isRunning) return;
     _isRunning = true;
     _pausedWithError = false;
@@ -76,7 +77,7 @@ class SignFrameCaptureService {
     _initialDelayTimer?.cancel();
     _timer?.cancel();
 
-    _initialDelayTimer = Timer(const Duration(seconds: 2), () {
+    _initialDelayTimer = Timer(const Duration(seconds: 1), () {
       if (_isRunning && generation == _runGeneration) {
         unawaited(_tick());
       }
@@ -93,7 +94,9 @@ class SignFrameCaptureService {
 
   bool _isFatalBillingOrQuotaError(String message) {
     final String lower = message.toLowerCase();
-    return lower.contains('prepayment credits are depleted') ||
+    return lower.contains('unable to load asset') ||
+        lower.contains('gesture_recognizer') ||
+        lower.contains('prepayment credits are depleted') ||
         lower.contains('credits are depleted') ||
         lower.contains('billing') ||
         lower.contains('insufficient quota') ||
@@ -111,7 +114,13 @@ class SignFrameCaptureService {
     _timer = null;
 
     final String lower = message.toLowerCase();
-    if (lower.contains('credits are depleted') || lower.contains('billing')) {
+    if (lower.contains('unable to load asset') ||
+        lower.contains('gesture_recognizer')) {
+      _onStatusChanged?.call(
+        'Sign model missing: run bundle_models and check assets/mediapipe/',
+      );
+    } else if (lower.contains('credits are depleted') ||
+        lower.contains('billing')) {
       _onStatusChanged?.call(
         'Sign detection unavailable: Gemini credits depleted. Switch to on-device model.',
       );
@@ -148,9 +157,13 @@ class SignFrameCaptureService {
             return;
           }
           _onStatusChanged?.call('Sign detection active');
+          final String suffix =
+              interpretation.confidence == InterpretationConfidence.high
+              ? ''
+              : ' (?)';
           final CaptionLine line = CaptionLine(
             participantId: _localParticipantId,
-            text: '${interpretation.text} (?)',
+            text: '${interpretation.text}$suffix',
             isFinal: true,
             source: CaptionSource.signLanguageGuess,
           );

@@ -29,9 +29,7 @@ class _CallPageState extends ConsumerState<CallPage> {
   static const Duration _ringTimeout = Duration(seconds: 35);
   static const Duration _leaveTimeout = Duration(seconds: 4);
 
-  /// Flip to `true` once `signInterpretationRepositoryProvider` points to a
-  /// free on-device model (or a funded Gemini billing account).
-  static const bool _autoStartSignCapture = false;
+  static const bool _autoStartSignCapture = true;
 
   final CallTonePlayer _tonePlayer = CallTonePlayer();
 

@@ -27,7 +27,7 @@ final class SignInterpretationRepositoryProvider
         argument: null,
         retry: null,
         name: r'signInterpretationRepositoryProvider',
-        isAutoDispose: true,
+        isAutoDispose: false,
         dependencies: null,
         $allTransitiveDependencies: null,
       );
@@ -56,4 +56,4 @@ final class SignInterpretationRepositoryProvider
 }
 
 String _$signInterpretationRepositoryHash() =>
-    r'c494b5df680827667305aa08ee1733c8d4afddf4';
+    r'89c2254be9e518fadd1821636aab846ccf69bb59';

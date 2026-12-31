@@ -1020,6 +1020,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.13.0"
+  mediapipe_core:
+    dependency: transitive
+    description:
+      name: mediapipe_core
+      sha256: bd26babbeceb1099f7a1f4cf6d70f34f3396d7b4a592316e111df6117869db0e
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.7.0"
+  mediapipe_vision:
+    dependency: "direct main"
+    description:
+      name: mediapipe_vision
+      sha256: "5ff24b6ce7a7704c2c364c5bb3e2ebf1ddd84f055a0a05e249a85a3ea3c14894"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.7.0"
   meta:
     dependency: transitive
     description:
